@@ -28,6 +28,11 @@ class Section extends Schedule
         $this->attributes['user_id'] = $value;
     }
 
+    public function getLecturerNikAttribute(): ?string
+    {
+        return $this->user_id;
+    }
+
     public function setScheduleTypeAttribute($value): void
     {
         $this->attributes['type'] = $value;

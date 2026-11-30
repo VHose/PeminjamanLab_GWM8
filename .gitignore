@@ -32,6 +32,16 @@ lerna-debug.log*
 # Testing
 /.phpunit.cache
 .phpunit.result.cache
+/e2e/node_modules
+/e2e/playwright-report
+/e2e/test-results
+/e2e/blob-report
+/e2e/.auth
+/e2e/screenshots
+/e2e/fixtures/oversized-*
+/playwright-report
+/test-results
+/.playwright-browsers
 
 # Databases & Local Dumps
 *.sqlite

@@ -573,6 +573,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             route('master.index', 'courses')       => [200, 403, 403, 403, 403, 403],
             route('admin.users.index')             => [200, 200, 403, 403, 403, 403],
             route('admin.schedules.import')        => [200, 200, 403, 403, 403, 403],
+            route('sections.index')                => [200, 200, 200, 200, 403, 403],
             route('approvals.index')               => [403, 200, 200, 403, 403, 403],
             route('admin.visitor-approvals.index') => [200, 200, 403, 200, 403, 403],
             route('logs.index')                    => [200, 200, 200, 200, 403, 403],
@@ -902,5 +903,86 @@ class ComprehensiveSeniorQaTest extends TestCase
         $registerPage = $this->get(route('register'));
         $registerPage->assertOk()
             ->assertDontSee('alert-info', false);
+    }
+
+    public function test_sections_legacy_routes_work_without_sql_column_errors(): void
+    {
+        $course = Course::create([
+            'id' => 'IF202',
+            'study_program_id' => '72',
+            'name' => 'Struktur Data',
+            'is_active' => true,
+        ]);
+
+        // Index & Create tidak boleh error SQL 500 (is_active, id, user_role period_id) dan menu tampil di sidebar
+        $this->actingAs($this->kalab)->get(route('sections.index'))
+            ->assertOk()
+            ->assertSee('Jadwal Kelas Reguler');
+        $this->actingAs($this->dosen)->get(route('home'))
+            ->assertOk()
+            ->assertDontSee(route('sections.index'));
+        $this->actingAs($this->kalab)->get(route('sections.create'))
+            ->assertOk()
+            ->assertSee('IF202')
+            ->assertSee('Dosen QA');
+
+        // Validasi negatif: hari Sabtu (6) ditolak
+        $this->actingAs($this->kalab)->post(route('sections.store'), [
+            'period_id' => $this->period->id,
+            'course_id' => $course->id,
+            'room_id' => 'ADV1',
+            'lecturer_nik' => $this->dosen->id,
+            'class_code' => 'A',
+            'schedule_type' => 1,
+            'day_of_week' => 6,
+            'start_time' => '08:00',
+            'end_time' => '10:00',
+        ])->assertSessionHasErrors('day_of_week');
+
+        // Store valid -> Edit -> Update -> Destroy berhasil penuh
+        $this->actingAs($this->kalab)->post(route('sections.store'), [
+            'period_id' => $this->period->id,
+            'course_id' => $course->id,
+            'room_id' => 'ADV1',
+            'lecturer_nik' => $this->dosen->id,
+            'class_code' => 'A',
+            'schedule_type' => 1,
+            'day_of_week' => 2,
+            'start_time' => '08:00',
+            'end_time' => '10:00',
+        ])->assertRedirect(route('sections.index'));
+
+        $section = \App\Models\Section::latest('id')->firstOrFail();
+
+        $this->actingAs($this->kalab)->get(route('sections.index'))
+            ->assertOk()
+            ->assertSee('72')
+            ->assertSee('IF202');
+
+        $this->actingAs($this->kalab)->get(route('sections.edit', $section))
+            ->assertOk()
+            ->assertSee('Struktur Data');
+
+        $this->actingAs($this->kalab)->put(route('sections.update', $section), [
+            'period_id' => $this->period->id,
+            'course_id' => $course->id,
+            'room_id' => 'PROG1',
+            'lecturer_nik' => $this->dosen->id,
+            'class_code' => 'B',
+            'schedule_type' => 0,
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+        ])->assertRedirect(route('sections.index'));
+
+        $this->assertDatabaseHas('schedule', [
+            'id' => $section->id,
+            'room_id' => 'PROG1',
+            'class_code' => 'B',
+        ]);
+
+        $this->actingAs($this->kalab)->delete(route('sections.destroy', $section))
+            ->assertRedirect();
+        $this->assertDatabaseMissing('schedule', ['id' => $section->id]);
     }
 }

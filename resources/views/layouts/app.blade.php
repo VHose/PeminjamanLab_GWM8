@@ -221,18 +221,27 @@
                             @endif
                         @endif
 
-                        @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
+                        @if(auth()->user()->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab', 'Kepala_Prodi'))
                             <div class="sidebar-heading">Manajemen Lab & Pengguna</div>
+                            @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
+                                <li class="nav-item">
+                                    <a class="nav-link {{ request()->routeIs('admin.users.*') || request()->routeIs('admin.period-roles.*') ? 'active' : '' }}" href="{{ route('admin.users.index') }}">
+                                        Kelola Pengguna
+                                    </a>
+                                </li>
+                            @endif
                             <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('admin.users.*') || request()->routeIs('admin.period-roles.*') ? 'active' : '' }}" href="{{ route('admin.users.index') }}">
-                                    Kelola Pengguna
+                                <a class="nav-link {{ request()->routeIs('sections.*') ? 'active' : '' }}" href="{{ route('sections.index') }}">
+                                    Jadwal Kelas Reguler
                                 </a>
                             </li>
-                            <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('admin.schedules.import*') ? 'active' : '' }}" href="{{ route('admin.schedules.import') }}">
-                                    Import Jadwal Kuliah
-                                </a>
-                            </li>
+                            @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
+                                <li class="nav-item">
+                                    <a class="nav-link {{ request()->routeIs('admin.schedules.import*') ? 'active' : '' }}" href="{{ route('admin.schedules.import') }}">
+                                        Import Jadwal Kuliah
+                                    </a>
+                                </li>
+                            @endif
                         @endif
 
                         @if(auth()->user()->hasRole('Admin'))

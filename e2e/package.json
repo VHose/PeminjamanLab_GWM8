@@ -1,0 +1,15 @@
+{
+  "name": "lab-booking-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Playwright E2E test suite for Lab Booking GWM Lantai 8",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.0"
+  }
+}

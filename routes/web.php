@@ -83,8 +83,8 @@ Route::middleware('auth')->group(function () {
         Route::patch('/schedule-sessions/{scheduleId}/{weekNo}', [ScheduleSessionController::class, 'update'])->name('admin.schedule-sessions.update');
     });
 
-    // Staf_Lab, Kepala_Prodi, Kepala_Lab: CRUD Section
-    Route::middleware('role:Staf_Lab,Kepala_Prodi,Kepala_Lab')->group(function () {
+    // Admin, Kepala_Lab, Staf_Lab, Kepala_Prodi: CRUD Jadwal Kelas Reguler (Section)
+    Route::middleware('role:Admin,Kepala_Lab,Staf_Lab,Kepala_Prodi')->group(function () {
         Route::resource('sections', SectionController::class)->except('show');
     });
 

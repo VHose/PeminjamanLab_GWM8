@@ -32,7 +32,7 @@
                             <option value="">-- Pilih Mata Kuliah --</option>
                             @foreach($courses as $course)
                                 <option value="{{ $course->id }}" @selected(old('course_id') == $course->id)>
-                                    [{{ $course->studyProgram->code ?? 'PRODI' }}] {{ $course->code }} — {{ $course->name }}
+                                    [{{ $course->studyProgram->id ?? 'PRODI' }}] {{ $course->id }} — {{ $course->name }}
                                 </option>
                             @endforeach
                         </select>
@@ -40,8 +40,8 @@
 
                     <div class="row g-3 mb-3">
                         <div class="col-md-12">
-                            <label class="form-label fw-semibold">Dosen Pengampu</label>
-                            <select class="form-select" name="lecturer_nik" id="lecturerSelect">
+                            <label class="form-label fw-semibold">Dosen Pengampu <span class="text-danger">*</span></label>
+                            <select class="form-select" name="lecturer_nik" id="lecturerSelect" required>
                                 <option value="">-- Pilih Dosen Pengampu --</option>
                                 @foreach($lecturers as $lecturer)
                                     <option value="{{ $lecturer->id }}" @selected(old('lecturer_nik') == $lecturer->id)>
@@ -72,8 +72,8 @@
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Tipe Jadwal <span class="text-danger">*</span></label>
                             <select class="form-select" name="schedule_type" required>
-                                <option value="0" @selected(old('schedule_type', '0') == '0')>Reguler (Kuliah Biasa)</option>
-                                <option value="1" @selected(old('schedule_type') == '1')>Ujian (UTS / UAS)</option>
+                                <option value="0" @selected(old('schedule_type', '0') == '0')>Teori</option>
+                                <option value="1" @selected(old('schedule_type') == '1')>Praktikum</option>
                             </select>
                         </div>
                     </div>
@@ -83,7 +83,7 @@
                             <label class="form-label fw-semibold">Hari <span class="text-danger">*</span></label>
                             <select class="form-select" name="day_of_week" required>
                                 <option value="">-- Pilih Hari --</option>
-                                @foreach(['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $idx => $d)
+                                @foreach(['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'] as $idx => $d)
                                     <option value="{{ $idx + 1 }}" @selected(old('day_of_week') == $idx + 1)>{{ $d }}</option>
                                 @endforeach
                             </select>
@@ -128,25 +128,4 @@
         </div>
     </div>
 </div>
-
-@push('scripts')
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-    const lecturerSelect = document.getElementById('lecturerSelect');
-    const presenterInput = document.getElementById('presenterInput');
-
-    function togglePresenter() {
-        if (lecturerSelect.value !== '') {
-            presenterInput.disabled = true;
-            presenterInput.value = '';
-        } else {
-            presenterInput.disabled = false;
-        }
-    }
-
-    lecturerSelect.addEventListener('change', togglePresenter);
-    togglePresenter();
-});
-</script>
-@endpush
 @endsection
