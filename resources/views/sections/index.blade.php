@@ -4,24 +4,59 @@
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <div>
         <h1 class="h3 fw-bold mb-1">Jadwal Kelas Reguler</h1>
-        <p class="text-secondary mb-0">Kelola jadwal perkuliahan rutin mingguan di laboratorium GWM Lantai 8.</p>
     </div>
     <a class="btn btn-primary" href="{{ route('sections.create') }}">+ Tambah Jadwal Kelas</a>
 </div>
 
 <div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white py-3">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold text-secondary mb-1">Periode Semester</label>
+                <select id="sectionPeriodFilter" class="form-select form-select-sm">
+                    <option value="">Semua Periode</option>
+                    @foreach($allPeriods as $p)
+                        <option value="{{ $p->id }}">
+                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold text-secondary mb-1">Hari</label>
+                <select id="sectionDayFilter" class="form-select form-select-sm">
+                    <option value="">Semua Hari</option>
+                    @foreach([1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat'] as $dayVal => $dayLabel)
+                        <option value="{{ $dayVal }}">{{ $dayLabel }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold text-secondary mb-1">Ruangan Lab</label>
+                <select id="sectionRoomFilter" class="form-select form-select-sm">
+                    <option value="">Semua Ruangan</option>
+                    @foreach($rooms as $r)
+                        <option value="{{ $r->id }}">{{ $r->code ?? $r->id }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-md-3 d-flex align-items-end">
+                <button type="button" id="btnResetSectionFilter" class="btn btn-sm btn-outline-secondary d-none">Reset</button>
+            </div>
+        </div>
+    </div>
     <div class="card-body p-3">
         <table class="table table-hover align-middle text-nowrap mb-0" id="sectionsTable">
             <thead class="table-light">
                 <tr>
                     <th class="text-start">Periode</th>
                     <th class="text-start">Prodi</th>
+                    <th class="text-start">Kelas</th>
                     <th class="text-start">Mata Kuliah</th>
                     <th class="text-start">Ruangan</th>
                     <th class="text-start">Hari</th>
                     <th class="text-start">Waktu</th>
                     <th class="text-start">Dosen / Pengajar</th>
-                    <th class="text-start">Kelas</th>
                     <th class="text-start" style="width: 110px;">Aksi</th>
                 </tr>
             </thead>
@@ -30,7 +65,7 @@
                     $dayNames = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu'];
                 @endphp
                 @foreach($sections as $section)
-                    <tr>
+                    <tr data-period="{{ $section->period_id }}" data-day="{{ $section->day_of_week }}" data-room="{{ $section->room_id }}">
                         <td>{{ $section->period->name ?? '-' }}</td>
                         <td>
                             <span class="badge" style="background-color: {{ $section->course->studyProgram->color_hex ?? '#ccc' }}; color: #000;">
@@ -38,21 +73,16 @@
                             </span>
                         </td>
                         <td>
+                            <span class="badge text-bg-light border">{{ $section->class_code }}</span>
+                        </td>
+                        <td>
                             <div class="fw-bold">{{ $section->course->name ?? '-' }}</div>
                             <div class="small text-muted">{{ $section->course->id ?? '-' }}</div>
                         </td>
                         <td class="fw-bold">{{ $section->room->code ?? '-' }}</td>
-                        <td data-order="{{ $section->day_of_week }}">{{ $dayNames[$section->day_of_week] ?? $section->day_of_week }}</td>
+                        <td>{{ $dayNames[$section->day_of_week] ?? $section->day_of_week }}</td>
                         <td>{{ substr($section->start_time, 0, 5) }} - {{ substr($section->end_time, 0, 5) }}</td>
                         <td>{{ $section->lecturer?->name ?? '-' }}</td>
-                        <td>
-                            <span class="badge text-bg-light border">{{ $section->class_code }}</span>
-                            @if($section->schedule_type === 1)
-                                <span class="badge bg-primary">Praktikum</span>
-                            @else
-                                <span class="badge bg-secondary">Teori</span>
-                            @endif
-                        </td>
                         <td>
                             <div class="d-inline-flex gap-1 align-items-center">
                                 <a class="btn btn-sm btn-outline-primary" href="{{ route('sections.edit', $section) }}" title="Ubah" aria-label="Ubah">
@@ -60,7 +90,7 @@
                                         <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325"/>
                                     </svg>
                                 </a>
-                                <form method="post" action="{{ route('sections.destroy', $section) }}" class="d-inline m-0" onsubmit="return confirm('Apakah Anda yakin ingin menghapus jadwal ini?')">
+                                <form method="post" action="{{ route('sections.destroy', $section) }}" class="d-inline m-0" data-confirm="Apakah Anda yakin ingin menghapus jadwal ini?">
                                     @csrf
                                     @method('DELETE')
                                     <button type="submit" class="btn btn-sm btn-outline-danger" title="Hapus" aria-label="Hapus">
@@ -85,11 +115,56 @@ $(document).ready(function() {
     if ($.fn.DataTable.isDataTable('#sectionsTable')) {
         $('#sectionsTable').DataTable().destroy();
     }
-    $('#sectionsTable').DataTable({
-        order: [[4, 'asc'], [5, 'asc']],
+
+    $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
+        if (settings.nTable.id !== 'sectionsTable') {
+            return true;
+        }
+        const rowNode = settings.aoData[dataIndex]?.nTr;
+        if (!rowNode) {
+            return true;
+        }
+
+        const periodVal = $('#sectionPeriodFilter').val();
+        const dayVal = $('#sectionDayFilter').val();
+        const roomVal = $('#sectionRoomFilter').val();
+
+        if (periodVal !== '') {
+            if ((rowNode.getAttribute('data-period') || '') !== periodVal) return false;
+        }
+        if (dayVal !== '') {
+            if ((rowNode.getAttribute('data-day') || '') !== dayVal) return false;
+        }
+        if (roomVal !== '') {
+            if ((rowNode.getAttribute('data-room') || '') !== roomVal) return false;
+        }
+
+        return true;
+    });
+
+    const table = $('#sectionsTable').DataTable({
+        order: [],
         columnDefs: [
-            { orderable: false, targets: [1, 7, 8] }
+            { orderable: false, targets: [0, 1, 2, 4, 5, 6, 7, 8] }
         ]
+    });
+
+    function syncSectionResetBtn() {
+        const hasFilter = $('#sectionPeriodFilter').val() !== ''
+            || $('#sectionDayFilter').val() !== ''
+            || $('#sectionRoomFilter').val() !== '';
+        $('#btnResetSectionFilter').toggleClass('d-none', !hasFilter);
+    }
+
+    $('#sectionPeriodFilter, #sectionDayFilter, #sectionRoomFilter').on('change', function() {
+        syncSectionResetBtn();
+        table.draw();
+    });
+
+    $('#btnResetSectionFilter').on('click', function() {
+        $('#sectionPeriodFilter, #sectionDayFilter, #sectionRoomFilter').val('');
+        syncSectionResetBtn();
+        table.draw();
     });
 });
 </script>

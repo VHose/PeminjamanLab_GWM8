@@ -104,6 +104,7 @@ class PeriodController extends Controller
                 $request->ip()
             );
         });
+        Period::flushActiveCache();
 
         return back()->with('success', 'Status aktif periode berhasil diperbarui.');
     }

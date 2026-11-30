@@ -917,7 +917,11 @@ class ComprehensiveSeniorQaTest extends TestCase
         // Index & Create tidak boleh error SQL 500 (is_active, id, user_role period_id) dan menu tampil di sidebar
         $this->actingAs($this->kalab)->get(route('sections.index'))
             ->assertOk()
-            ->assertSee('Jadwal Kelas Reguler');
+            ->assertSee('Jadwal Kelas Reguler')
+            ->assertSee('id="sectionPeriodFilter"', false)
+            ->assertSee('id="sectionDayFilter"', false)
+            ->assertSee('id="sectionRoomFilter"', false)
+            ->assertSee('targets: [0, 1, 2, 4, 5, 6, 7, 8]', false);
         $this->actingAs($this->dosen)->get(route('home'))
             ->assertOk()
             ->assertDontSee(route('sections.index'));
@@ -984,5 +988,134 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->actingAs($this->kalab)->delete(route('sections.destroy', $section))
             ->assertRedirect();
         $this->assertDatabaseMissing('schedule', ['id' => $section->id]);
+    }
+
+    public function test_multi_room_same_date_and_start_time_booking_splits_cleanly_without_duplicate_pk(): void
+    {
+        $validDate = $this->nextValidBookingDate(8);
+        $nextValidDate = $this->nextValidBookingDate(10);
+
+        // 1. Negatif: Ruangan SAMA (ADV1 & ADV1) pada tanggal & jam beririsan ditolak validasi (bukan error 500)
+        $this->actingAs($this->visitor)->post(route('bookings.store'), [
+            'pic_name' => 'Panitia Lomba',
+            'pic_phone' => '081234567890',
+            'purpose' => 'Duplikat Ruangan Sama',
+            'slots' => [
+                ['room_id' => 'ADV1', 'date' => $validDate, 'start' => '07:00', 'end' => '11:00'],
+                ['room_id' => 'ADV1', 'date' => $validDate, 'start' => '07:00', 'end' => '11:00'],
+            ],
+        ])->assertSessionHasErrors('slots');
+
+        // 2. Positif A: 2 Ruangan pada tanggal & jam mulai yang SAMA dipisah menjadi 2 # booking tersendiri
+        $doc = UploadedFile::fake()->create('surat-lomba.pdf', 150, 'application/pdf');
+        $respSameTime = $this->actingAs($this->visitor)->post(route('bookings.store'), [
+            'pic_name' => 'Panitia Lomba Serentak',
+            'pic_phone' => '081234567890',
+            'purpose' => 'Lomba Pemrograman Serentak 2 Lab',
+            'slots' => [
+                ['room_id' => 'ADV1', 'date' => $validDate, 'start' => '07:00', 'end' => '11:00'],
+                ['room_id' => 'PROG1', 'date' => $validDate, 'start' => '07:00', 'end' => '11:00'],
+            ],
+            'attachments' => [$doc],
+        ]);
+
+        $respSameTime->assertRedirect(route('bookings.index'));
+        $createdSameTime = Booking::where('purpose', 'Lomba Pemrograman Serentak 2 Lab')->orderBy('id')->get();
+        $this->assertCount(2, $createdSameTime);
+        $this->assertCount(1, $createdSameTime[0]->details);
+        $this->assertCount(1, $createdSameTime[1]->details);
+        $this->assertSame('ADV1', $createdSameTime[0]->details->first()->room_id);
+        $this->assertSame('PROG1', $createdSameTime[1]->details->first()->room_id);
+
+        foreach ($createdSameTime as $bk) {
+            $att = $bk->attachments->firstOrFail();
+            $this->actingAs($this->visitor)
+                ->get(route('bookings.attachments.show', [$bk, $att]))
+                ->assertOk();
+        }
+
+        // 3. Positif B: 2 Ruangan pada tanggal & jam BERBEDA dalam 1 form juga selalu dipisah menjadi 2 # booking tersendiri
+        $respDiffTime = $this->actingAs($this->visitor)->post(route('bookings.store'), [
+            'pic_name' => 'Panitia Rangkaian Acara',
+            'pic_phone' => '081234567890',
+            'purpose' => 'Rangkaian Kegiatan 2 Hari Berbeda',
+            'slots' => [
+                ['room_id' => 'ADV1', 'date' => $validDate, 'start' => '13:00', 'end' => '15:00'],
+                ['room_id' => 'PROG1', 'date' => $nextValidDate, 'start' => '08:00', 'end' => '10:00'],
+            ],
+        ]);
+
+        $respDiffTime->assertRedirect(route('bookings.index'));
+        $createdDiffTime = Booking::where('purpose', 'Rangkaian Kegiatan 2 Hari Berbeda')->orderBy('id')->get();
+        $this->assertCount(2, $createdDiffTime);
+        $this->assertCount(1, $createdDiffTime[0]->details);
+        $this->assertCount(1, $createdDiffTime[1]->details);
+        $this->assertSame('ADV1', $createdDiffTime[0]->details->first()->room_id);
+        $this->assertSame('PROG1', $createdDiffTime[1]->details->first()->room_id);
+    }
+
+    public function test_booking_and_approval_tables_use_numeric_data_order_on_hash_id_column(): void
+    {
+        $b1 = Booking::create([
+            'user_id' => $this->visitor->id,
+            'pic_name' => 'Pemohon ID Numerik',
+            'pic_phone' => '081234567890',
+            'purpose' => 'Tes Urutan Numerik ID',
+            'status' => BookingStatus::PENDING_KAPRODI,
+        ]);
+
+        $bookingsResp = $this->actingAs($this->admin)->get(route('bookings.index'));
+        $bookingsResp->assertOk()
+            ->assertSee('data-order="' . $b1->id . '">#' . $b1->id . '</td>', false)
+            ->assertSee("type: 'num', targets: [0]", false);
+
+        $approvalsResp = $this->actingAs($this->kaprodi)->get(route('approvals.index'));
+        $approvalsResp->assertOk()
+            ->assertSee('data-order="' . $b1->id . '">#' . $b1->id . '</td>', false)
+            ->assertSee("type: 'num', targets: [0]", false);
+    }
+
+    public function test_approved_booking_on_schedule_grid_shows_only_requester_and_time_without_purpose(): void
+    {
+        // Senin minggu ke-1 periode 2026/2027 Ganjil = 2026-09-14
+        $approvedBooking = Booking::create([
+            'user_id' => $this->visitor->id,
+            'pic_name' => 'Valentino Hose (Mahasiswa)',
+            'pic_phone' => '081234567890',
+            'purpose' => 'Tujuan Rahasia Tidak Tampil Di Grid',
+            'status' => BookingStatus::APPROVED,
+        ]);
+        BookingDetail::create([
+            'booking_id' => $approvedBooking->id,
+            'room_id' => 'ADV1',
+            'booking_date' => '2026-09-14',
+            'start_time' => '08:00:00',
+            'end_time' => '10:00:00',
+            'status' => BookingDetailStatus::APPROVED,
+        ]);
+
+        // Role internal melihat nama peminjam dan jam saja (tanpa tujuan kegiatan)
+        $internalResp = $this->actingAs($this->admin)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 1,
+            'day' => 1,
+        ]));
+        $internalResp->assertOk()
+            ->assertSee('Valentino Hose (Mahasiswa)')
+            ->assertSee('08:00 - 10:00')
+            ->assertDontSee('Tujuan Rahasia Tidak Tampil Di Grid');
+
+        // Tamu / Visitor melihat 'Peminjaman oleh v.h' tanpa karakter kurung '(' dan tanpa tujuan kegiatan
+        $this->post('/logout');
+        $publicResp = $this->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 1,
+            'day' => 1,
+        ]));
+        $publicResp->assertOk()
+            ->assertSee('Peminjaman oleh v.h')
+            ->assertDontSee('v.h.(')
+            ->assertSee('08:00 - 10:00')
+            ->assertDontSee('Tujuan Rahasia Tidak Tampil Di Grid');
     }
 }

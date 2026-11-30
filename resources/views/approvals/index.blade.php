@@ -66,7 +66,7 @@
                             $rowRooms = $booking->details->pluck('room_id')->unique()->join(',');
                         @endphp
                         <tr data-dates="{{ $rowDates }}" data-rooms="{{ $rowRooms }}" data-status="{{ $bStatusVal }}">
-                            <td class="fw-semibold">#{{ $booking->id }}</td>
+                            <td class="fw-semibold" data-order="{{ (int) $booking->id }}">#{{ $booking->id }}</td>
                             <td>
                                 @if($bStatusVal === 0)
                                     <span class="badge bg-secondary">Menunggu Kaprodi</span>
@@ -253,7 +253,8 @@ $(document).ready(function() {
             zeroRecords: "Tidak ada pengajuan yang cocok."
         },
         columnDefs: [
-            { orderable: false, targets: [2, 4, 5, 6] }
+            { type: 'num', targets: [0] },
+            { orderable: false, targets: [1, 3, 4, 5] }
         ]
     });
 

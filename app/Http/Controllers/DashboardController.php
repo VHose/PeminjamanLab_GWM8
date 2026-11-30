@@ -7,12 +7,14 @@ use App\Enums\WeekType;
 use App\Models\BookingDetail;
 use App\Models\Period;
 use App\Models\Room;
+use App\Models\Schedule;
 use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
 use App\Services\BookingService;
 use App\Services\PeriodWeekCalendar;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
@@ -113,69 +115,101 @@ class DashboardController extends Controller
         // Hak akses sesi nonaktif (libur) dan toggle
         $user = $request->user();
         $canSeeInactiveSessions = false;
-        $canToggleSession = false;
+        $isAdminOrLabStaff = false;
+        $isLecturerOrKaprodi = false;
 
         if ($user) {
             if ($user->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab')) {
                 $canSeeInactiveSessions = true;
-                $canToggleSession = true;
+                $isAdminOrLabStaff = true;
             } elseif ($user->hasRole('Kepala_Prodi', 'Dosen')) {
                 $canSeeInactiveSessions = true;
+                $isLecturerOrKaprodi = true;
             }
         }
 
         // Tentukan apakah user merupakan role internal
         $isInternal = $user && $user->isInternal($period?->id);
 
-        // Ambil seluruh sesi jadwal kuliah dari seluruh periode dalam 1 query dan deduplikasi kelas gabungan (Gabung)
-        $allRawSessions = collect();
-        if ($allPeriods->isNotEmpty()) {
-            $sessionsQuery = ScheduleSession::with(['schedule.course.studyProgram', 'schedule.lecturer', 'room', 'schedule.room'])
-                ->whereHas('schedule', function ($q) use ($allPeriods) {
-                    $q->whereIn('period_id', $allPeriods->pluck('id'));
-                });
+        // Ambil seluruh jadwal induk sekali, petakan metadata per schedule_id & kelompok kelas gabungan (Gabung)
+        $schedulesById = [];
+        $schedulesMap = [];
+        $groupKeyByScheduleId = [];
+        $isGabungByScheduleId = [];
+        $bestSessionByGroupWeek = [];
 
-            if (! $canSeeInactiveSessions) {
-                $sessionsQuery->where('is_active', true);
+        if ($allPeriods->isNotEmpty()) {
+            $allSchedules = Schedule::with(['course.studyProgram', 'lecturer', 'room'])
+                ->whereIn('period_id', $allPeriods->pluck('id'))
+                ->get();
+
+            $groupedSchedules = [];
+            foreach ($allSchedules as $sc) {
+                $sId = (int) $sc->id;
+                $schedulesById[$sId] = $sc;
+                $gk = "{$sc->period_id}|{$sc->day_of_week}|{$sc->room_id}|{$sc->start_time}|{$sc->end_time}";
+                $groupKeyByScheduleId[$sId] = $gk;
+                $isGabungByScheduleId[$sId] = stripos($sc->course?->name ?? '', 'Gabung') !== false ? 1 : 0;
+                $groupedSchedules[$gk][] = $sc;
             }
 
-            $allRawSessions = $sessionsQuery->get();
-        }
-
-        $dedupedSessions = $allRawSessions
-            ->groupBy(function (ScheduleSession $s) {
-                $sc = $s->schedule;
-                if (! $sc) {
-                    return 'single_' . $s->schedule_id . '_' . $s->week_no;
+            foreach ($groupedSchedules as $schedGroup) {
+                $combinedIds = array_map(fn (Schedule $x) => (int) $x->id, $schedGroup);
+                $canManageGroup = $isAdminOrLabStaff;
+                if (! $canManageGroup && $isLecturerOrKaprodi && $user) {
+                    foreach ($schedGroup as $sib) {
+                        if ($user->teachesSchedule($sib)) {
+                            $canManageGroup = true;
+                            break;
+                        }
+                    }
                 }
-                return "{$sc->period_id}|{$sc->day_of_week}|{$sc->room_id}|{$sc->start_time}|{$sc->end_time}|{$s->week_no}";
-            })
-            ->map(function ($group) use ($user, $isInternal) {
-                $sorted = $group->sortBy([
-                    fn (ScheduleSession $s) => $s->is_active ? 0 : 1,
-                    fn (ScheduleSession $s) => stripos($s->schedule?->course?->name ?? '', 'Gabung') !== false ? 1 : 0,
-                    fn (ScheduleSession $s) => $s->schedule_id,
-                ])->values();
 
-                /** @var ScheduleSession $primary */
-                $primary = $sorted->first();
-                $siblingSchedules = $sorted->pluck('schedule')->filter()->values();
+                foreach ($schedGroup as $sc) {
+                    $schedulesMap[(int) $sc->id] = [
+                        'period_id'     => (int) $sc->period_id,
+                        'combined_ids'  => $combinedIds,
+                        'parent_room'   => $sc->room ? $sc->room->labelWithCapacity() : '-',
+                        'parent_start'  => substr($sc->start_time ?? '', 0, 5),
+                        'parent_end'    => substr($sc->end_time ?? '', 0, 5),
+                        'course_name'   => $sc->course?->name ?? 'Kuliah',
+                        'class_code'    => $sc->class_code ?? '',
+                        'color_hex'     => $sc->course?->studyProgram?->color_hex ?? '#E2E3E5',
+                        'lecturer_name' => ($isInternal && $sc->lecturer) ? $sc->lecturer->name : '',
+                        'can_manage'    => $canManageGroup,
+                    ];
+                }
+            }
 
-                $primary->can_manage_group = $user
-                    ? $user->canManageSchedule($primary->schedule, $siblingSchedules)
-                    : false;
-                $primary->combined_schedule_ids = $sorted->pluck('schedule_id')->map(fn ($id) => (int) $id)->values()->all();
-                $primary->combined_search_text = $sorted->map(function (ScheduleSession $x) use ($isInternal) {
-                    $cName = $x->schedule?->course?->name ?? '';
-                    $cId = $x->schedule?->course_id ?? '';
-                    $cls = $x->schedule?->class_code ?? '';
-                    $lec = ($isInternal && $x->schedule?->lecturer) ? $x->schedule->lecturer->name : '';
-                    return trim("{$cName} {$cId} {$cls} {$lec}");
-                })->join(' ');
+            if (! empty($schedulesById)) {
+                $sessionsQuery = DB::table('schedule_session')
+                    ->select(['schedule_id', 'week_no', 'session_date', 'is_active', 'room_id', 'start_time', 'end_time', 'note'])
+                    ->whereIn('schedule_id', array_keys($schedulesById));
 
-                return $primary;
-            })
-            ->values();
+                if (! $canSeeInactiveSessions) {
+                    $sessionsQuery->where('is_active', true);
+                }
+
+                $bestRankByGroupWeek = [];
+                foreach ($sessionsQuery->get() as $s) {
+                    $sId = (int) $s->schedule_id;
+                    if (! isset($schedulesById[$sId])) {
+                        continue;
+                    }
+                    $gwKey = ($groupKeyByScheduleId[$sId] ?? ('single_' . $sId)) . '|' . $s->week_no;
+                    $rank = [
+                        $s->is_active ? 0 : 1,
+                        $isGabungByScheduleId[$sId] ?? 0,
+                        $sId,
+                    ];
+
+                    if (! isset($bestRankByGroupWeek[$gwKey]) || $rank < $bestRankByGroupWeek[$gwKey]) {
+                        $bestRankByGroupWeek[$gwKey] = $rank;
+                        $bestSessionByGroupWeek[$gwKey] = $s;
+                    }
+                }
+            }
+        }
 
         // Ambil seluruh data peminjaman (PENDING & APPROVED) sekali saja untuk front-end & tanggal awal
         $allBookings = BookingDetail::with(['booking.user', 'room'])
@@ -187,8 +221,14 @@ class DashboardController extends Controller
             if ($isInternal) {
                 $bookingDetail->display_requester = $rawName;
             } else {
-                $words = array_filter(explode(' ', trim($rawName)));
-                $initials = array_map(fn ($w) => strtolower(mb_substr($w, 0, 1)), $words);
+                $cleanName = preg_replace('/\s*\([^)]*\)?/', '', (string) $rawName);
+                $words = preg_split('/\s+/u', trim((string) $cleanName), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                $initials = [];
+                foreach ($words as $w) {
+                    if (preg_match('/\p{L}/u', $w, $m)) {
+                        $initials[] = mb_strtolower($m[0]);
+                    }
+                }
                 $bookingDetail->display_requester = 'Peminjaman oleh ' . (implode('.', $initials) ?: 'pemohon');
             }
         });
@@ -269,44 +309,64 @@ class DashboardController extends Controller
             ];
         })->values()->all();
 
-        $frontendSessions = $dedupedSessions->map(function (ScheduleSession $s) use ($kuliahWeekByMeeting, $isInternal) {
-            $pId = (int) ($s->schedule?->period_id ?? 0);
-            $dayIdx = max(0, ((int) ($s->schedule?->day_of_week ?? 1)) - 1);
-            $defaultDateStr = $kuliahWeekByMeeting[$pId][(int) $s->week_no]['days'][$dayIdx]['date']
-                ?? $s->session_date->toDateString();
-            $curDateStr = $s->session_date->toDateString();
+        $targetDateStr = $date->toDateString();
+        $checkInitialDay = ($period && $selectedWeek && $day >= 1 && $day <= 6);
+        $selectedPeriodInt = $period ? (int) $period->id : 0;
+        $sessionBaseUrl = url('/admin/schedule-sessions');
 
-            return [
-                'schedule_id'     => (int) $s->schedule_id,
-                'combined_ids'    => $s->combined_schedule_ids ?? [(int) $s->schedule_id],
-                'week_no'         => (int) $s->week_no,
-                'period_id'       => $pId,
-                'date'            => $curDateStr,
-                'default_date'    => $defaultDateStr,
-                'is_active'       => (bool) $s->is_active,
-                'room_id'         => $s->effectiveRoomId(),
-                'override_room'   => $s->room_id ?? '',
-                'start'           => substr($s->effectiveStartTime(), 0, 5),
-                'end'             => substr($s->effectiveEndTime(), 0, 5),
-                'override_start'  => $s->start_time ? substr($s->start_time, 0, 5) : '',
-                'override_end'    => $s->end_time ? substr($s->end_time, 0, 5) : '',
-                'parent_room'     => $s->schedule?->room ? $s->schedule->room->labelWithCapacity() : '-',
-                'parent_start'    => substr($s->schedule?->start_time ?? '', 0, 5),
-                'parent_end'      => substr($s->schedule?->end_time ?? '', 0, 5),
-                'course_name'     => $s->schedule?->course?->name ?? 'Kuliah',
-                'class_code'      => $s->schedule?->class_code ?? '',
-                'color_hex'       => $s->schedule?->course?->studyProgram?->color_hex ?? '#E2E3E5',
-                'lecturer_name'   => ($isInternal && $s->schedule?->lecturer) ? $s->schedule->lecturer->name : '',
-                'note'            => $s->note ?? '',
-                'can_manage'      => (bool) ($s->can_manage_group ?? false),
-                'toggle_url'      => route('admin.schedule-sessions.toggle', [$s->schedule_id, $s->week_no]),
-                'update_url'      => route('admin.schedule-sessions.update', [$s->schedule_id, $s->week_no]),
-                'search_text'     => mb_strtolower(($s->combined_search_text ?? '') . ' ' . ($s->note ?? '')),
-            ];
-        })->values()->all();
+        $frontendSessions = [];
+        $initialDaySessions = [];
 
-        $frontendBookings = $allBookings->map(function (BookingDetail $b) use ($isInternal) {
-            $purposeShort = $isInternal ? \Illuminate\Support\Str::limit($b->booking?->purpose ?? '', 25) : '';
+        foreach ($bestSessionByGroupWeek as $s) {
+            $sId = (int) $s->schedule_id;
+            $sc = $schedulesById[$sId];
+            $pId = (int) ($sc->period_id ?? 0);
+            $wNo = (int) $s->week_no;
+            $dayIdx = max(0, ((int) ($sc->day_of_week ?? 1)) - 1);
+            $curDateStr = substr((string) $s->session_date, 0, 10);
+            $defaultDateStr = $kuliahWeekByMeeting[$pId][$wNo]['days'][$dayIdx]['date'] ?? $curDateStr;
+            $isActiveBool = (bool) $s->is_active;
+            $effRoom = ($s->room_id !== null && $s->room_id !== '') ? $s->room_id : $sc->room_id;
+            $effStart = substr(($s->start_time ?: $sc->start_time), 0, 5);
+            $effEnd = substr(($s->end_time ?: $sc->end_time), 0, 5);
+            $ovRoom = $s->room_id ?? '';
+            $ovStart = $s->start_time ? substr($s->start_time, 0, 5) : '';
+            $ovEnd = $s->end_time ? substr($s->end_time, 0, 5) : '';
+            $noteStr = $s->note ?? '';
+
+            // Tuple ringkas: [0:schedule_id, 1:week_no, 2:date, 3:is_active, 4:room_id, 5:start, 6:end, 7?:default_date, 8?:ov_room, 9?:ov_start, 10?:ov_end, 11?:note]
+            $tuple = [$sId, $wNo, $curDateStr, $isActiveBool ? 1 : 0, $effRoom, $effStart, $effEnd];
+            if ($defaultDateStr !== $curDateStr || $ovRoom !== '' || $ovStart !== '' || $ovEnd !== '' || $noteStr !== '') {
+                $tuple[] = $defaultDateStr !== $curDateStr ? $defaultDateStr : '';
+                $tuple[] = $ovRoom;
+                $tuple[] = $ovStart;
+                $tuple[] = $ovEnd;
+                $tuple[] = $noteStr;
+            }
+            $frontendSessions[] = $tuple;
+
+            if ($checkInitialDay && $pId === $selectedPeriodInt && $curDateStr === $targetDateStr) {
+                $meta = $schedulesMap[$sId] ?? [];
+                $initialDaySessions[] = array_merge($meta, [
+                    'schedule_id'    => $sId,
+                    'week_no'        => $wNo,
+                    'date'           => $curDateStr,
+                    'default_date'   => $defaultDateStr,
+                    'is_active'      => $isActiveBool,
+                    'room_id'        => $effRoom,
+                    'override_room'  => $ovRoom,
+                    'start'          => $effStart,
+                    'end'            => $effEnd,
+                    'override_start' => $ovStart,
+                    'override_end'   => $ovEnd,
+                    'note'           => $noteStr,
+                    'toggle_url'     => "{$sessionBaseUrl}/{$sId}/{$wNo}/toggle",
+                    'update_url'     => "{$sessionBaseUrl}/{$sId}/{$wNo}",
+                ]);
+            }
+        }
+
+        $frontendBookings = $allBookings->map(function (BookingDetail $b) {
             $isPending = $b->status === BookingDetailStatus::PENDING;
             return [
                 'key'               => 'bk_' . $b->booking_id . '_' . $b->room_id . '_' . $b->start_time,
@@ -316,8 +376,6 @@ class DashboardController extends Controller
                 'end'               => substr($b->end_time, 0, 5),
                 'is_pending'        => $isPending,
                 'display_requester' => $b->display_requester,
-                'purpose_short'     => $purposeShort,
-                'search_text'       => mb_strtolower($b->display_requester . ' ' . ($isInternal ? ($b->booking?->purpose ?? '') : '') . ' ' . ($isPending ? 'pending' : 'disetujui')),
             ];
         })->values()->all();
 
@@ -335,10 +393,6 @@ class DashboardController extends Controller
             'label' => $r->labelWithCapacity(),
         ])->values()->all();
 
-        $targetDateStr = $date->toDateString();
-        $initialDaySessions = ($period && $selectedWeek && $day >= 1 && $day <= 6)
-            ? array_values(array_filter($frontendSessions, fn (array $s) => (int) $s['period_id'] === (int) $period->id && $s['date'] === $targetDateStr))
-            : [];
         $initialDayBookings = array_values(array_filter($frontendBookings, fn (array $b) => $b['date'] === $targetDateStr));
 
         $initialGridRows = $this->buildGridRows(
@@ -364,6 +418,7 @@ class DashboardController extends Controller
             'time_slots'           => $timeSlots,
             'rooms'                => $frontendRooms,
             'periods'              => $frontendPeriods,
+            'schedules'            => $schedulesMap,
             'sessions'             => $frontendSessions,
             'bookings'             => $frontendBookings,
         ]));

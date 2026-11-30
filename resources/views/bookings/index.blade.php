@@ -95,13 +95,18 @@
                     </tr>
                 </thead>
                 <tbody>
+                    @php
+                        $isInternalUser = auth()->user()->isInternal();
+                        $currentUserId = (string) auth()->id();
+                        $nowTs = now();
+                    @endphp
                     @foreach($bookings as $booking)
                         @php
                             $firstSlot = $booking->details->sortBy('start_datetime')->first();
                             $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
-                            $isOwner = (string) $booking->user_id === (string) auth()->id();
-                            $hasNotStarted = $firstSlot ? now()->lt(\Carbon\Carbon::parse($firstSlot->start_datetime)) : true;
-                            $isHMinus2OrMore = $firstSlot ? now()->lte(\Carbon\Carbon::parse($firstSlot->start_datetime)->subDays(2)) : true;
+                            $isOwner = (string) $booking->user_id === $currentUserId;
+                            $hasNotStarted = $firstSlot ? $nowTs->lt(\Carbon\Carbon::parse($firstSlot->start_datetime)) : true;
+                            $isHMinus2OrMore = $firstSlot ? $nowTs->lte(\Carbon\Carbon::parse($firstSlot->start_datetime)->subDays(2)) : true;
 
                             $canCancel = $isOwner 
                                 && in_array($statusVal, [0, 1, 2])
@@ -115,10 +120,10 @@
                             $rowRooms = $booking->details->pluck('room_id')->unique()->join(',');
                         @endphp
                         <tr data-dates="{{ $rowDates }}" data-rooms="{{ $rowRooms }}" data-status="{{ $statusVal }}">
-                            <td class="fw-semibold text-start">#{{ $booking->id }}</td>
+                            <td class="fw-semibold text-start" data-order="{{ (int) $booking->id }}">#{{ $booking->id }}</td>
                             <td class="text-start">
                                 <div class="fw-bold">{{ $booking->pic_name ?? $booking->requester_name }}</div>
-                                @if(auth()->user()->isInternal() && $booking->user)
+                                @if($isInternalUser && $booking->user)
                                     <div class="small text-muted">{{ $booking->user->email }}</div>
                                 @endif
                             </td>
@@ -218,6 +223,7 @@ $(document).ready(function() {
     const table = $('#bookingsTable').DataTable({
         order: [[0, 'desc']],
         columnDefs: [
+            { type: 'num', targets: [0] },
             { orderable: false, targets: [2, 3, 4, 5] }
         ]
     });

@@ -145,10 +145,19 @@
                         </td>
                         <td class="text-start">
                             <div class="d-inline-flex gap-1 align-items-center">
-                                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#roleModal-{{ Str::slug($user->id) }}">
+                                <button type="button" class="btn btn-sm btn-outline-primary"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#sharedRoleModal"
+                                    data-user-id="{{ $user->id }}"
+                                    data-user-name="{{ $user->name }}">
                                     Kelola Peran
                                 </button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#resetPasswordModal-{{ Str::slug($user->id) }}">
+                                <button type="button" class="btn btn-sm btn-outline-secondary"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#sharedResetPasswordModal"
+                                    data-user-id="{{ $user->id }}"
+                                    data-user-name="{{ $user->name }}"
+                                    data-reset-url="{{ route('admin.users.resetPassword', $user) }}">
                                     Reset Sandi
                                 </button>
                                 @if($user->id !== auth()->id())
@@ -176,81 +185,73 @@
     </div>
 </div>
 
-@foreach($users as $user)
-    @php
-        $userPeriodRoles = $user->userRoles->filter(function($ur) use ($selectedPeriodId) {
-            return (int) $ur->period_id === (int) $selectedPeriodId || $ur->period_id === null;
-        });
-        $currentRoleIds = $userPeriodRoles->pluck('role_id')->toArray();
-    @endphp
-    <!-- Modal Kelola Peran Pengguna -->
-    <div class="modal fade text-start" id="roleModal-{{ Str::slug($user->id) }}" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Kelola Peran: {{ $user->name }}</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <form method="post" action="{{ route('admin.period-roles.update-user', [$selectedPeriodId, $user->id]) }}" data-action-template="{{ route('admin.period-roles.update-user', ['__PERIOD__', $user->id]) }}">
-                    @csrf
-                    @method('PUT')
-                    <div class="modal-body">
-                        <div class="row g-2">
-                            @foreach($allRoles as $role)
-                                @if($role->name !== 'Visitor')
-                                    <div class="col-6">
-                                        <div class="form-check p-2 border rounded bg-light">
-                                            <input class="form-check-input ms-1 user-role-checkbox" type="checkbox" name="role_ids[]" value="{{ $role->id }}" id="role_{{ Str::slug($user->id) }}_{{ $role->id }}" {{ in_array($role->id, $currentRoleIds) ? 'checked' : '' }}>
-                                            <label class="form-check-label fw-semibold ms-2" for="role_{{ Str::slug($user->id) }}_{{ $role->id }}">
-                                                {{ str_replace('_', ' ', $role->name) }}
-                                            </label>
-                                        </div>
+<!-- Shared Modal Kelola Peran Pengguna -->
+<div class="modal fade text-start" id="sharedRoleModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Kelola Peran: <span id="sharedRoleUserName">-</span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form method="post" id="sharedRoleForm" action="">
+                @csrf
+                @method('PUT')
+                <div class="modal-body">
+                    <div class="row g-2">
+                        @foreach($allRoles as $role)
+                            @if($role->name !== 'Visitor')
+                                <div class="col-6">
+                                    <div class="form-check p-2 border rounded bg-light">
+                                        <input class="form-check-input ms-1 user-role-checkbox" type="checkbox" name="role_ids[]" value="{{ $role->id }}" id="shared_role_{{ $role->id }}">
+                                        <label class="form-check-label fw-semibold ms-2" for="shared_role_{{ $role->id }}">
+                                            {{ str_replace('_', ' ', $role->name) }}
+                                        </label>
                                     </div>
-                                @endif
-                            @endforeach
-                        </div>
+                                </div>
+                            @endif
+                        @endforeach
                     </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
-                        <button type="submit" class="btn btn-primary">Simpan Peran</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-
-    <!-- Modal Reset Password -->
-    <div class="modal fade text-start" id="resetPasswordModal-{{ Str::slug($user->id) }}" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Reset Kata Sandi</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
-                <form method="post" action="{{ route('admin.users.resetPassword', $user) }}">
-                    @csrf
-                    <div class="modal-body">
-                        <p class="small text-secondary mb-3">
-                            Mereset kata sandi untuk <strong>{{ $user->name }}</strong> (ID: {{ $user->id }}).
-                        </p>
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold">Kata Sandi Baru</label>
-                            <input type="password" name="password" class="form-control" required minlength="8" placeholder="Minimal 8 karakter">
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold">Konfirmasi Kata Sandi Baru</label>
-                            <input type="password" name="password_confirmation" class="form-control" required minlength="8" placeholder="Ketik ulang kata sandi baru">
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                        <button type="submit" class="btn btn-danger">Simpan Sandi Baru</button>
-                    </div>
-                </form>
-            </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
+                    <button type="submit" class="btn btn-primary">Simpan Peran</button>
+                </div>
+            </form>
         </div>
     </div>
-@endforeach
+</div>
+
+<!-- Shared Modal Reset Password -->
+<div class="modal fade text-start" id="sharedResetPasswordModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Reset Kata Sandi</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form method="post" id="sharedResetPasswordForm" action="">
+                @csrf
+                <div class="modal-body">
+                    <p class="small text-secondary mb-3">
+                        Mereset kata sandi untuk <strong id="sharedResetUserName">-</strong> (ID: <span id="sharedResetUserId">-</span>).
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Kata Sandi Baru</label>
+                        <input type="password" name="password" class="form-control" required minlength="8" placeholder="Minimal 8 karakter">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Konfirmasi Kata Sandi Baru</label>
+                        <input type="password" name="password_confirmation" class="form-control" required minlength="8" placeholder="Ketik ulang kata sandi baru">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-danger">Simpan Sandi Baru</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 
 <!-- Modal Tambah Pengguna Baru -->
 <div class="modal fade" id="addUserModal" tabindex="-1" aria-hidden="true">
@@ -469,6 +470,8 @@ $(document).ready(function() {
             .replace(/'/g, '&#39;');
     }
 
+    const periodRolesBaseUrl = @json(url('/admin/period-roles'));
+
     function updatePeriodDisplay() {
         const periodId = String($('#userPeriodFilter').val() || '');
         const periodName = $('#userPeriodFilter option:selected').data('period-name') || 'Periode Ini';
@@ -481,7 +484,6 @@ $(document).ready(function() {
             } catch (e) {}
             const pRoles = rolesByPeriod[periodId] || [];
             const isGlobalAdmin = rowNode.getAttribute('data-global-admin') === '1';
-            const slug = rowNode.getAttribute('data-user-slug');
             const cell = rowNode.querySelector('.user-period-roles-cell');
 
             if (cell) {
@@ -495,18 +497,44 @@ $(document).ready(function() {
                     cell.innerHTML = '<span class="badge bg-light text-secondary border">Visitor</span>';
                 }
             }
+        });
+    }
 
-            const modal = document.getElementById('roleModal-' + slug);
-            if (modal) {
-                const form = modal.querySelector('form[data-action-template]');
-                if (form) {
-                    form.action = form.getAttribute('data-action-template').replace('__PERIOD__', encodeURIComponent(periodId));
-                }
-                const activeIds = pRoles.map(function(r) { return String(r.id); });
-                modal.querySelectorAll('.user-role-checkbox').forEach(function(cb) {
-                    cb.checked = activeIds.includes(String(cb.value));
-                });
-            }
+    const sharedRoleModalEl = document.getElementById('sharedRoleModal');
+    if (sharedRoleModalEl) {
+        sharedRoleModalEl.addEventListener('show.bs.modal', function(event) {
+            const btn = event.relatedTarget;
+            if (!btn) return;
+            const userId = btn.getAttribute('data-user-id') || '';
+            const userName = btn.getAttribute('data-user-name') || '-';
+            const periodId = String($('#userPeriodFilter').val() || '');
+            const rowNode = btn.closest('tr');
+
+            let rolesByPeriod = {};
+            try {
+                rolesByPeriod = JSON.parse(rowNode?.getAttribute('data-roles-by-period') || '{}');
+            } catch (e) {}
+            const pRoles = rolesByPeriod[periodId] || [];
+            const activeIds = pRoles.map(function(r) { return String(r.id); });
+
+            document.getElementById('sharedRoleUserName').textContent = userName;
+            document.getElementById('sharedRoleForm').action = periodRolesBaseUrl + '/' + encodeURIComponent(periodId) + '/' + encodeURIComponent(userId);
+            sharedRoleModalEl.querySelectorAll('.user-role-checkbox').forEach(function(cb) {
+                cb.checked = activeIds.includes(String(cb.value));
+            });
+        });
+    }
+
+    const sharedResetModalEl = document.getElementById('sharedResetPasswordModal');
+    if (sharedResetModalEl) {
+        sharedResetModalEl.addEventListener('show.bs.modal', function(event) {
+            const btn = event.relatedTarget;
+            if (!btn) return;
+            document.getElementById('sharedResetUserName').textContent = btn.getAttribute('data-user-name') || '-';
+            document.getElementById('sharedResetUserId').textContent = btn.getAttribute('data-user-id') || '-';
+            const form = document.getElementById('sharedResetPasswordForm');
+            form.action = btn.getAttribute('data-reset-url') || '';
+            form.querySelectorAll('input[type="password"]').forEach(function(inp) { inp.value = ''; });
         });
     }
 

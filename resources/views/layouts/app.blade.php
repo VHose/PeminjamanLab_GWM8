@@ -211,7 +211,7 @@
                                     <a class="nav-link d-flex justify-content-between align-items-center {{ request()->routeIs('admin.visitor-approvals.*') ? 'active' : '' }}" href="{{ route('admin.visitor-approvals.index') }}">
                                         <span>Persetujuan Visitor</span>
                                         @php
-                                            $pendingVisitors = \App\Models\User::where('status', 'pending')->count();
+                                            $pendingVisitors = $pendingVisitorCount ?? \App\Models\User::where('status', 'pending')->count();
                                         @endphp
                                         @if($pendingVisitors > 0)
                                             <span class="badge rounded-pill bg-warning text-dark">{{ $pendingVisitors }}</span>
@@ -294,7 +294,7 @@
                 <div>
                     @auth
                         @php
-                            $activeRoleNames = auth()->user()->activeRoles()->pluck('name')->map(fn($n) => str_replace('_', ' ', $n))->join(', ') ?: 'Visitor';
+                            $activeRoleNames = collect(auth()->user()->getRoleNamesForPeriod())->map(fn($n) => str_replace('_', ' ', $n))->join(', ') ?: 'Visitor';
                         @endphp
                         <div class="dropdown">
                             <a href="#" class="d-flex align-items-center text-white text-decoration-none dropdown-toggle p-2 rounded hover-bg" data-bs-toggle="dropdown" aria-expanded="false">

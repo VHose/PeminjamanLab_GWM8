@@ -21,6 +21,12 @@ class UserRole extends Model
         'period_id',
     ];
 
+    protected static function booted(): void
+    {
+        static::saved(fn () => User::flushRoleCache());
+        static::deleted(fn () => User::flushRoleCache());
+    }
+
     protected function casts(): array
     {
         return [

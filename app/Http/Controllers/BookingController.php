@@ -276,22 +276,51 @@ class BookingController extends Controller
             }
         }
 
-        $booking = DB::transaction(function () use ($request, $data, $isChange, $parentBooking) {
-            $user = $request->user();
+        $slotCount = count($data['slots']);
+        for ($i = 0; $i < $slotCount; $i++) {
+            for ($j = $i + 1; $j < $slotCount; $j++) {
+                $slotA = $data['slots'][$i];
+                $slotB = $data['slots'][$j];
+                if (
+                    (string) $slotA['room_id'] === (string) $slotB['room_id']
+                    && $slotA['date'] === $slotB['date']
+                    && $slotA['start'] < $slotB['end']
+                    && $slotA['end'] > $slotB['start']
+                ) {
+                    throw ValidationException::withMessages([
+                        'slots' => "Ruangan {$slotA['room_id']} pada tanggal {$slotA['date']} dipilih lebih dari satu kali pada jam yang beririsan.",
+                    ]);
+                }
+            }
+        }
 
-            $booking = Booking::create([
-                'user_id' => $user->id,
-                'parent_booking_id' => $parentBooking ? $parentBooking->id : null,
-                'type' => $isChange ? BookingType::RESCHEDULE : BookingType::NEW_BOOKING,
-                'created_by' => null,
-                'pic_name' => $data['pic_name'],
-                'pic_phone' => $data['pic_phone'] ?? null,
-                'purpose' => $data['purpose'],
-                'status' => $isChange ? BookingStatus::PENDING_KALAB : BookingStatus::PENDING_PRODI,
-                'decision_note' => $isChange ? ($data['notes'] ?? null) : null,
-            ]);
+        $uploadedFiles = [];
+        if ($request->hasFile('attachments')) {
+            $rawFiles = $request->file('attachments');
+            $uploadedFiles = is_array($rawFiles) ? $rawFiles : [$rawFiles];
+        } elseif ($request->hasFile('attachment')) {
+            $uploadedFiles = [$request->file('attachment')];
+        }
+        $validFiles = array_values(array_filter($uploadedFiles, fn ($f) => $f && $f->isValid()));
+
+        // Setiap slot ruangan dibuatkan nomor pengajuan (#booking_id) terpisah (1 ruangan/slot = 1 #booking)
+        $createdBookings = DB::transaction(function () use ($request, $data, $isChange, $parentBooking, $validFiles) {
+            $user = $request->user();
+            $results = [];
 
             foreach ($data['slots'] as $slot) {
+                $booking = Booking::create([
+                    'user_id' => $user->id,
+                    'parent_booking_id' => $parentBooking ? $parentBooking->id : null,
+                    'type' => $isChange ? BookingType::RESCHEDULE : BookingType::NEW_BOOKING,
+                    'created_by' => null,
+                    'pic_name' => $data['pic_name'],
+                    'pic_phone' => $data['pic_phone'] ?? null,
+                    'purpose' => $data['purpose'],
+                    'status' => $isChange ? BookingStatus::PENDING_KALAB : BookingStatus::PENDING_PRODI,
+                    'decision_note' => $isChange ? ($data['notes'] ?? null) : null,
+                ]);
+
                 BookingDetail::create([
                     'booking_id' => $booking->id,
                     'room_id' => $slot['room_id'],
@@ -300,64 +329,72 @@ class BookingController extends Controller
                     'end_time' => $slot['end'] . ':00',
                     'status' => BookingDetailStatus::PENDING,
                 ]);
-            }
 
-            $uploadedFiles = [];
-            if ($request->hasFile('attachments')) {
-                $rawFiles = $request->file('attachments');
-                $uploadedFiles = is_array($rawFiles) ? $rawFiles : [$rawFiles];
-            } elseif ($request->hasFile('attachment')) {
-                $uploadedFiles = [$request->file('attachment')];
-            }
-
-            foreach ($uploadedFiles as $file) {
-                if ($file && $file->isValid()) {
+                foreach ($validFiles as $file) {
                     $originalName = mb_substr($file->getClientOriginalName(), 0, 100);
-                    $file->storeAs("booking_attachments/{$booking->id}", $originalName, 'local');
+                    Storage::disk('local')->put(
+                        "booking_attachments/{$booking->id}/{$originalName}",
+                        file_get_contents($file->getRealPath())
+                    );
                     BookingAttachment::updateOrCreate(
                         ['booking_id' => $booking->id, 'original_name' => $originalName],
                         ['created_at' => now()]
                     );
                 }
+
+                $attCount = count($validFiles);
+                $attNote = $attCount > 0 ? " dengan {$attCount} berkas lampiran." : ".";
+
+                if ($isChange) {
+                    ActivityLog::record(
+                        $user->id,
+                        'reschedule',
+                        'booking',
+                        $booking->id,
+                        "Mengajukan perubahan jadwal/ruangan untuk peminjaman sebelumnya #{$parentBooking->id}. Alasan: {$data['notes']}",
+                        $request->ip()
+                    );
+                } else {
+                    ActivityLog::record(
+                        $user->id,
+                        'create',
+                        'booking',
+                        $booking->id,
+                        "Mengajukan peminjaman ruangan #{$booking->id} ({$slot['room_id']}) untuk kegiatan: {$booking->purpose}{$attNote}",
+                        $request->ip()
+                    );
+                }
+
+                $results[] = $booking;
             }
 
-            $attCount = count($uploadedFiles);
-            $attNote = $attCount > 0 ? " dengan {$attCount} berkas lampiran." : ".";
-
-            if ($isChange) {
-                ActivityLog::record(
-                    $user->id,
-                    'reschedule',
-                    'booking',
-                    $booking->id,
-                    "Mengajukan perubahan jadwal/ruangan untuk peminjaman sebelumnya #{$parentBooking->id}. Alasan: {$data['notes']}",
-                    $request->ip()
-                );
-            } else {
-                ActivityLog::record(
-                    $user->id,
-                    'create',
-                    'booking',
-                    $booking->id,
-                    "Mengajukan peminjaman ruangan #{$booking->id} untuk kegiatan: {$booking->purpose}{$attNote}",
-                    $request->ip()
-                );
-            }
-
-            return $booking;
+            return $results;
         });
 
-        if ($isChange) {
-            $notifications->notifyRescheduleSubmitted($booking);
-        } else {
-            $notifications->notifyNewBooking($booking);
+        foreach ($createdBookings as $createdBooking) {
+            if ($isChange) {
+                $notifications->notifyRescheduleSubmitted($createdBooking);
+            } else {
+                $notifications->notifyNewBooking($createdBooking);
+            }
         }
 
-        $successMsg = $isChange 
-            ? 'Pengajuan perubahan jadwal berhasil dikirim dan langsung menunggu persetujuan Kepala Lab.' 
+        if (count($createdBookings) > 1) {
+            $count = count($createdBookings);
+            $idsLabel = collect($createdBookings)->pluck('id')->map(fn ($id) => "#{$id}")->join(', ');
+            $successMsg = $isChange
+                ? "Pengajuan perubahan jadwal berhasil dikirim menjadi {$count} nomor pengajuan ({$idsLabel}) dan langsung menunggu persetujuan Kepala Lab."
+                : "Pengajuan peminjaman berhasil dikirim dan dipisah menjadi {$count} nomor pengajuan ({$idsLabel}).";
+
+            return redirect()->route('bookings.index')->with('success', $successMsg);
+        }
+
+        $primaryBooking = $createdBookings[0];
+        $successMsg = $isChange
+            ? 'Pengajuan perubahan jadwal berhasil dikirim dan langsung menunggu persetujuan Kepala Lab.'
             : 'Pengajuan peminjaman berhasil dikirim.';
 
-        return redirect()->route('bookings.show', $booking)->with('success', $successMsg);
+        return redirect()->route('bookings.show', $primaryBooking)->with('success', $successMsg);
     }
 
     public function cancel(Request $request, Booking $booking): RedirectResponse

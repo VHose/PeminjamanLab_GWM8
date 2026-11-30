@@ -200,5 +200,7 @@ class InitialDataSeeder extends Seeder
                 ]);
             }
         }
+
+        \App\Models\Period::flushActiveCache();
     }
 }

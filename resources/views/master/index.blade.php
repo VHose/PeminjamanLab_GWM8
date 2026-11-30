@@ -73,7 +73,7 @@
                         <td class="fw-bold font-monospace text-primary text-start">{{ $record->id }}</td>
                         <td class="fw-semibold text-start">{{ $record->name }}</td>
                         @if($type === 'rooms')
-                            <td class="text-start">{{ $record->capacity ? $record->capacity . ' orang' : '-' }}</td>
+                            <td class="text-start" data-order="{{ (int) ($record->capacity ?? 0) }}">{{ $record->capacity ? $record->capacity . ' orang' : '-' }}</td>
                         @elseif($type === 'courses')
                             <td class="text-start">{{ $record->studyProgram->name ?? $record->study_program_id }}</td>
                         @endif

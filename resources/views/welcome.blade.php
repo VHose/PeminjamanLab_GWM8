@@ -208,7 +208,6 @@
                                     @else
                                         <div class="fw-bold text-dark" style="font-size: 0.82rem;">{{ $bk['display_requester'] }}</div>
                                         <div class="small text-secondary" style="font-size: 0.70rem;">{{ $bk['start'] }} - {{ $bk['end'] }}</div>
-                                        @if($bk['purpose_short']) <div class="small text-muted mt-1" style="font-size: 0.70rem;">{{ $bk['purpose_short'] }}</div> @endif
                                     @endif
                                     @if($inact)
                                         <div class="mt-1 pt-1 border-top border-primary border-opacity-25">
@@ -398,10 +397,49 @@
 $(document).ready(function () {
     const csrfToken = $('meta[name="csrf-token"]').attr('content') || '';
     const bookingCreateBaseUrl = @json(route('bookings.create'));
+    const sessionBaseUrl = @json(url('/admin/schedule-sessions'));
     const scheduleData = JSON.parse(atob(@json($scheduleFrontendPayload)));
+    const schedulesMeta = scheduleData.schedules || {};
+    scheduleData.sessions = (scheduleData.sessions || []).map(s => {
+        if (Array.isArray(s)) {
+            const meta = schedulesMeta[s[0]] || {};
+            return {
+                ...meta,
+                schedule_id: s[0],
+                week_no: s[1],
+                date: s[2],
+                is_active: Boolean(s[3]),
+                room_id: s[4],
+                start: s[5],
+                end: s[6],
+                default_date: s[7] || s[2],
+                override_room: s[8] || '',
+                override_start: s[9] || '',
+                override_end: s[10] || '',
+                note: s[11] || '',
+                toggle_url: `${sessionBaseUrl}/${s[0]}/${s[1]}/toggle`,
+                update_url: `${sessionBaseUrl}/${s[0]}/${s[1]}`,
+                search_text: '',
+            };
+        }
+        const meta = schedulesMeta[s.schedule_id] || {};
+        return {
+            ...meta,
+            default_date: s.default_date || s.date,
+            override_room: s.override_room || '',
+            override_start: s.override_start || '',
+            override_end: s.override_end || '',
+            note: s.note || '',
+            ...s,
+            toggle_url: `${sessionBaseUrl}/${s.schedule_id}/${s.week_no}/toggle`,
+            update_url: `${sessionBaseUrl}/${s.schedule_id}/${s.week_no}`,
+            search_text: s.search_text || '',
+        };
+    });
     const roomMap = Object.fromEntries((scheduleData.rooms || []).map(r => [r.id, r]));
     const STORAGE_KEY = 'lab_frozen_drag_slots_v1';
 
+    let renderedRoomSig = @json($rooms->pluck('id')->join(','));
     let currentSearchQuery = '';
     let isDragging = false;
     let dragRoomId = null;
@@ -628,10 +666,10 @@ $(document).ready(function () {
 
         const visibleRooms = selRoomId ? scheduleData.rooms.filter(r => r.id === selRoomId) : scheduleData.rooms;
         const daySessions = (periodObj && targetDateStr)
-            ? scheduleData.sessions.filter(s => Number(s.period_id) === Number(periodObj.id) && s.date === targetDateStr && (scheduleData.can_see_inactive || s.is_active) && (!searchQuery || s.search_text.includes(searchQuery)))
+            ? scheduleData.sessions.filter(s => Number(s.period_id) === Number(periodObj.id) && s.date === targetDateStr && (scheduleData.can_see_inactive || s.is_active) && (!searchQuery || (s.search_text || '').includes(searchQuery)))
             : [];
         const dayBookings = targetDateStr
-            ? scheduleData.bookings.filter(b => b.date === targetDateStr && (!searchQuery || b.search_text.includes(searchQuery)))
+            ? scheduleData.bookings.filter(b => b.date === targetDateStr && (!searchQuery || (b.search_text || '').includes(searchQuery)))
             : [];
 
         const timeSlots = scheduleData.time_slots || [];
@@ -667,7 +705,10 @@ $(document).ready(function () {
             }
         });
 
-        if (!isSearchOnly) {
+        const nextRoomSig = visibleRooms.map(r => r.id).join(',');
+        const columnsChanged = !isSearchOnly && nextRoomSig !== renderedRoomSig;
+
+        if (columnsChanged) {
             if ($.fn.DataTable.isDataTable('#scheduleGridTable')) {
                 $('#scheduleGridTable').DataTable().destroy();
             }
@@ -702,7 +743,7 @@ $(document).ready(function () {
                     const inact = occ.inactive;
                     const mainHtml = bk.is_pending
                         ? `<div class="fw-bold text-primary" style="font-size: 0.82rem;">Pending</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div><div class="small text-dark fw-semibold mt-1" style="font-size: 0.72rem;">${escapeHtml(bk.display_requester)}</div>`
-                        : `<div class="fw-bold text-dark" style="font-size: 0.82rem;">${escapeHtml(bk.display_requester)}</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div>${bk.purpose_short ? `<div class="small text-muted mt-1" style="font-size: 0.70rem;">${escapeHtml(bk.purpose_short)}</div>` : ''}`;
+                        : `<div class="fw-bold text-dark" style="font-size: 0.82rem;">${escapeHtml(bk.display_requester)}</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div>`;
                     const inactHtml = inact ? `<div class="mt-1 pt-1 border-top border-primary border-opacity-25">
                         <div class="small text-muted" style="font-size: 0.65rem;">${escapeHtml(inact.course_name)}</div>
                         <div class="small text-danger fw-semibold" style="font-size: 0.65rem;">Diliburkan</div>
@@ -731,7 +772,10 @@ $(document).ready(function () {
         }).join('');
 
         $('#scheduleGridTbody').html(rowsHtml);
-        if (!isSearchOnly) initScheduleDataTable();
+        if (columnsChanged) {
+            initScheduleDataTable();
+            renderedRoomSig = nextRoomSig;
+        }
 
         syncResetFilterButton();
         renderPopupState();

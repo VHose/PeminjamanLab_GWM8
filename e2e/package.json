@@ -7,6 +7,7 @@
     "test": "playwright test",
     "test:headed": "playwright test --headed",
     "test:ui": "playwright test --ui",
+    "test:video": "playwright test tests/06-video-percobaan-peminjaman.spec.js",
     "report": "playwright show-report"
   },
   "devDependencies": {

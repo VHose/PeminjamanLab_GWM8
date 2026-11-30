@@ -97,9 +97,29 @@ class User extends Authenticatable implements MustVerifyEmail
 
     /* ── Active Role Helpers (Per Periode) ── */
 
+    private static int $roleCacheGeneration = 0;
+
+    private array $cachedRoleNamesByPeriod = [];
+
+    private int $cachedRoleNamesGen = -1;
+
+    private ?int $cachedRoleNamesAppHash = null;
+
+    public static function flushRoleCache(): void
+    {
+        self::$roleCacheGeneration++;
+    }
+
+    public function refresh()
+    {
+        $this->cachedRoleNamesByPeriod = [];
+
+        return parent::refresh();
+    }
+
     public function activePeriodId(): ?int
     {
-        return Period::where('is_active', true)->value('id');
+        return Period::activeId();
     }
 
     public function activeRoles(?int $periodId = null)
@@ -116,27 +136,45 @@ class User extends Authenticatable implements MustVerifyEmail
         return $query;
     }
 
-    public function hasActiveRole(string ...$roleNames): bool
+    /**
+     * Ambil daftar nama role user pada periode tertentu dengan memoization per-request.
+     *
+     * @return array<int, string>
+     */
+    public function getRoleNamesForPeriod(?int $periodId = null): array
     {
-        $targetPeriodId = $this->activePeriodId();
-
-        $query = $this->roles()->whereIn('role.name', $roleNames);
-        if ($targetPeriodId !== null) {
-            $query->wherePivot('period_id', $targetPeriodId);
+        $appHash = spl_object_id(app());
+        if ($this->cachedRoleNamesAppHash !== $appHash || $this->cachedRoleNamesGen !== self::$roleCacheGeneration) {
+            $this->cachedRoleNamesByPeriod = [];
+            $this->cachedRoleNamesAppHash = $appHash;
+            $this->cachedRoleNamesGen = self::$roleCacheGeneration;
         }
 
-        $hasExplicit = $query->exists();
-        if ($hasExplicit) {
-            return true;
+        $targetPeriodId = $periodId ?? $this->activePeriodId();
+        $cacheKey = $targetPeriodId === null ? 'all' : (string) $targetPeriodId;
+
+        if (! array_key_exists($cacheKey, $this->cachedRoleNamesByPeriod)) {
+            $this->cachedRoleNamesByPeriod[$cacheKey] = $this->activeRoles($targetPeriodId)
+                ->pluck('role.name')
+                ->all();
+        }
+
+        return $this->cachedRoleNamesByPeriod[$cacheKey];
+    }
+
+    public function hasActiveRole(string ...$roleNames): bool
+    {
+        $assignedNames = $this->getRoleNamesForPeriod();
+
+        foreach ($roleNames as $roleName) {
+            if (in_array($roleName, $assignedNames, true)) {
+                return true;
+            }
         }
 
         // Jika user tidak punya role aktif pada periode ini, fallback sebagai Visitor
-        if (in_array('Visitor', $roleNames, true)) {
-            $anyRoleQuery = $this->roles();
-            if ($targetPeriodId !== null) {
-                $anyRoleQuery->wherePivot('period_id', $targetPeriodId);
-            }
-            return ! $anyRoleQuery->exists();
+        if (in_array('Visitor', $roleNames, true) && empty($assignedNames)) {
+            return true;
         }
 
         return false;
@@ -150,9 +188,13 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function isInternal(?int $periodId = null): bool
     {
-        $names = $this->activeRoles($periodId)->pluck('name');
+        foreach ($this->getRoleNamesForPeriod($periodId) as $name) {
+            if ($name !== 'Visitor') {
+                return true;
+            }
+        }
 
-        return $names->isNotEmpty() && $names->contains(fn ($n) => $n !== 'Visitor');
+        return false;
     }
 
     public function teachesSchedule(?Schedule $schedule): bool
@@ -191,6 +233,20 @@ class User extends Authenticatable implements MustVerifyEmail
         }
 
         return false;
+    }
+
+    /* ── Queued Auth Notifications (Non-Blocking SMTP) ── */
+
+    public function sendEmailVerificationNotification(): void
+    {
+        $this->notify(new \App\Notifications\QueuedVerifyEmailNotification);
+        \App\Services\NotificationService::scheduleQueueWorker();
+    }
+
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new \App\Notifications\QueuedResetPasswordNotification($token));
+        \App\Services\NotificationService::scheduleQueueWorker();
     }
 
     /* ── Visitor ID Generation ── */

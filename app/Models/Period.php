@@ -9,6 +9,12 @@ class Period extends Model
 {
     protected $table = 'period';
 
+    private static ?int $cachedActiveId = null;
+
+    private static bool $activeIdLoaded = false;
+
+    private static ?int $activeIdAppHash = null;
+
     protected $fillable = [
         'name',
         'start_date',
@@ -19,6 +25,32 @@ class Period extends Model
         'uas_end',
         'is_active',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(fn () => static::flushActiveCache());
+        static::deleted(fn () => static::flushActiveCache());
+    }
+
+    public static function activeId(): ?int
+    {
+        $appHash = spl_object_id(app());
+        if (! self::$activeIdLoaded || self::$activeIdAppHash !== $appHash) {
+            $val = static::where('is_active', true)->value('id');
+            self::$cachedActiveId = $val !== null ? (int) $val : null;
+            self::$activeIdLoaded = true;
+            self::$activeIdAppHash = $appHash;
+        }
+
+        return self::$cachedActiveId;
+    }
+
+    public static function flushActiveCache(): void
+    {
+        self::$activeIdLoaded = false;
+        self::$cachedActiveId = null;
+        User::flushRoleCache();
+    }
 
     protected function casts(): array
     {

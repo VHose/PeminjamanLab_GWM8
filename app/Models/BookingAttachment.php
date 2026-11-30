@@ -44,7 +44,12 @@ class BookingAttachment extends Model
 
     public function resolveRouteBinding($value, $field = null): ?self
     {
-        return $this->where('original_name', $value)->first();
+        $bookingParam = request()->route('booking');
+        $bookingId = $bookingParam instanceof Booking ? $bookingParam->id : $bookingParam;
+
+        return $this->when($bookingId, fn ($q) => $q->where('booking_id', $bookingId))
+            ->where('original_name', $value)
+            ->first();
     }
 
     public function booking(): BelongsTo

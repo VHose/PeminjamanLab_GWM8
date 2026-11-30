@@ -301,6 +301,7 @@ class PeriodRoleController extends Controller
                 'role_id' => $rId,
             ]);
         }
+        User::flushRoleCache();
 
         $user = User::find($userId);
         ActivityLog::record(
@@ -322,6 +323,7 @@ class PeriodRoleController extends Controller
             'user_id' => $userId,
             'role_id' => $roleId,
         ])->delete();
+        User::flushRoleCache();
 
         ActivityLog::record(
             $request->user()->id,

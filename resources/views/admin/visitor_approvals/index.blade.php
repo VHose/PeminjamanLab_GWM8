@@ -68,7 +68,7 @@
                                 <span class="badge text-bg-secondary">{{ ucfirst($user->status) }}</span>
                             @endif
                         </td>
-                        <td class="small text-secondary">
+                        <td class="small text-secondary" data-order="{{ $user->created_at ? $user->created_at->format('Y-m-d H:i:s') : '' }}">
                             {{ $user->created_at ? $user->created_at->format('d/m/Y H:i') : '-' }}
                         </td>
                         <td class="text-end">
@@ -85,7 +85,13 @@
                                 @endif
 
                                 @if($user->status !== 'rejected')
-                                    <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#rejectModal{{ $user->id }}" title="Tolak Akun" aria-label="Tolak Akun">
+                                    <button type="button" class="btn btn-sm btn-outline-danger"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#sharedVisitorRejectModal"
+                                        data-reject-url="{{ route('admin.visitor-approvals.reject', $user) }}"
+                                        data-user-title="{{ $user->name }} ({{ $user->id }})"
+                                        data-user-meta="{{ $user->email }} | {{ $user->pic_or_instansi ?? 'Tidak ada instansi' }}"
+                                        title="Tolak Akun" aria-label="Tolak Akun">
                                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                                             <path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8z"/>
                                         </svg>
@@ -100,39 +106,35 @@
     </div>
 </div>
 
-@foreach($users as $user)
-    @if($user->status !== 'rejected')
-        <!-- Modal Penolakan -->
-        <div class="modal fade" id="rejectModal{{ $user->id }}" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered text-start">
-                <div class="modal-content">
-                    <form method="post" action="{{ route('admin.visitor-approvals.reject', $user) }}">
-                        @csrf
-                        <div class="modal-header">
-                            <h5 class="modal-title fw-bold">Tolak Akun Visitor</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                        </div>
-                        <div class="modal-body">
-                            <p class="mb-2">Anda akan menolak pendaftaran akun berikut:</p>
-                            <div class="p-2 rounded bg-light mb-3">
-                                <div class="fw-bold">{{ $user->name }} ({{ $user->id }})</div>
-                                <div class="small text-secondary">{{ $user->email }} | {{ $user->pic_or_instansi ?? 'Tidak ada instansi' }}</div>
-                            </div>
-                            <div class="mb-3">
-                                <label class="form-label fw-semibold">Alasan Penolakan (Opsional)</label>
-                                <textarea class="form-control" name="reason" rows="2" placeholder="Contoh: Instansi tidak valid atau kontak tidak dapat dihubungi..."></textarea>
-                            </div>
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                            <button type="submit" class="btn btn-danger">Tolak Akun</button>
-                        </div>
-                    </form>
+<!-- Shared Modal Penolakan -->
+<div class="modal fade" id="sharedVisitorRejectModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered text-start">
+        <div class="modal-content">
+            <form method="post" id="sharedVisitorRejectForm" action="">
+                @csrf
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Tolak Akun Visitor</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
-            </div>
+                <div class="modal-body">
+                    <p class="mb-2">Anda akan menolak pendaftaran akun berikut:</p>
+                    <div class="p-2 rounded bg-light mb-3">
+                        <div class="fw-bold" id="sharedRejectUserTitle">-</div>
+                        <div class="small text-secondary" id="sharedRejectUserMeta">-</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Alasan Penolakan (Opsional)</label>
+                        <textarea class="form-control" name="reason" id="sharedRejectReason" rows="2" placeholder="Contoh: Instansi tidak valid atau kontak tidak dapat dihubungi..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-danger">Tolak Akun</button>
+                </div>
+            </form>
         </div>
-    @endif
-@endforeach
+    </div>
+</div>
 
 @push('scripts')
 <script>
@@ -161,6 +163,18 @@
                         previous: "Sebelumnya"
                     }
                 }
+            });
+        }
+
+        const rejectModalEl = document.getElementById('sharedVisitorRejectModal');
+        if (rejectModalEl) {
+            rejectModalEl.addEventListener('show.bs.modal', function (event) {
+                const btn = event.relatedTarget;
+                if (!btn) return;
+                document.getElementById('sharedVisitorRejectForm').action = btn.getAttribute('data-reject-url') || '';
+                document.getElementById('sharedRejectUserTitle').textContent = btn.getAttribute('data-user-title') || '-';
+                document.getElementById('sharedRejectUserMeta').textContent = btn.getAttribute('data-user-meta') || '-';
+                document.getElementById('sharedRejectReason').value = '';
             });
         }
     });

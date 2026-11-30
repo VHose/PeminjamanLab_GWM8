@@ -21,13 +21,6 @@ class VisitorApprovalController extends Controller
               ->orWhereNotNull('pic_or_instansi');
         });
 
-        $counts = [
-            'all' => (clone $query)->count(),
-            'pending' => (clone $query)->where('status', 'pending')->count(),
-            'active' => (clone $query)->where('status', 'active')->count(),
-            'rejected' => (clone $query)->where('status', 'rejected')->count(),
-        ];
-
         if ($request->filled('status') && in_array($request->input('status'), ['pending', 'active', 'rejected'])) {
             $query->where('status', $request->input('status'));
         }
@@ -47,7 +40,7 @@ class VisitorApprovalController extends Controller
             ->orderByDesc('created_at')
             ->get();
 
-        return view('admin.visitor_approvals.index', compact('users', 'counts'));
+        return view('admin.visitor_approvals.index', compact('users'));
     }
 
     public function approve(Request $request, User $user): RedirectResponse
@@ -110,14 +103,6 @@ class VisitorApprovalController extends Controller
 
     private function dispatchQueueWork(): void
     {
-        if (config('queue.default') === 'database' && ! app()->runningUnitTests()) {
-            if (PHP_OS_FAMILY === 'Windows') {
-                $php = PHP_BINARY;
-                $artisan = base_path('artisan');
-                pclose(popen("start \"\" /B \"{$php}\" \"{$artisan}\" queue:work database --stop-when-empty > NUL 2>&1", 'r'));
-            } else {
-                exec('php artisan queue:work database --stop-when-empty > /dev/null 2>&1 &');
-            }
-        }
+        \App\Services\NotificationService::scheduleQueueWorker();
     }
 }

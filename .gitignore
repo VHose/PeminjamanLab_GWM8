@@ -38,6 +38,7 @@ lerna-debug.log*
 /e2e/blob-report
 /e2e/.auth
 /e2e/screenshots
+/e2e/videos
 /e2e/fixtures/oversized-*
 /playwright-report
 /test-results

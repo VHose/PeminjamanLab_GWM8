@@ -44,6 +44,7 @@ class ScheduleSeeder extends Seeder
                     'period_id' => $periodId,
                 ]);
             }
+            \App\Models\User::flushRoleCache();
 
             $courses = $data['courses'] ?? $data['course'] ?? [];
             foreach ($courses as $c) {

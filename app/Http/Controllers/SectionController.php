@@ -17,11 +17,14 @@ class SectionController extends Controller
 {
     public function index(): View
     {
+        $allPeriods = Period::orderByDesc('start_date')->get();
+        $rooms = Room::where('is_active', true)->orderBy('id')->get();
         $sections = Section::with(['course.studyProgram', 'room', 'lecturer', 'period'])
-            ->latest('id')
+            ->orderBy('day_of_week')
+            ->orderBy('start_time')
             ->get();
 
-        return view('sections.index', compact('sections'));
+        return view('sections.index', compact('sections', 'allPeriods', 'rooms'));
     }
 
     public function create(): View

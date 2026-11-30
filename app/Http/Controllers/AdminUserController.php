@@ -36,7 +36,6 @@ class AdminUserController extends Controller
         $query = User::with([
             'studyProgram',
             'userRoles.role',
-            'roles'
         ]);
 
         if ($search) {
