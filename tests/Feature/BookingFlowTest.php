@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
 use App\Constants\BookingType;
-use App\Constants\ScheduleType;
+use App\Enums\ScheduleType;
 use App\Models\Booking;
 use App\Models\BookingDetail;
 use App\Models\Course;
@@ -254,9 +254,8 @@ class BookingFlowTest extends TestCase
         $this->assertEquals(BookingDetailStatus::REJECTED, $d2->fresh()->status);
 
         // Ruangan ditolak (d2) tidak boleh memblok kalender
-        $service = app(\App\Services\BookingService::class);
-        $this->assertTrue($service->isAvailable($this->adv2->id, $d2->start_datetime, $d2->end_datetime));
-        $this->assertFalse($service->isAvailable($this->adv1->id, $d1->start_datetime, $d1->end_datetime));
+        $this->assertTrue(BookingDetail::isSlotAvailable($this->adv2->id, $d2->start_datetime, $d2->end_datetime));
+        $this->assertFalse(BookingDetail::isSlotAvailable($this->adv1->id, $d1->start_datetime, $d1->end_datetime));
 
         // Email hasil akhir terkirim ke peminjam
         Notification::assertSentTo($this->visitor, BookingFinalResultNotification::class);
@@ -441,8 +440,6 @@ class BookingFlowTest extends TestCase
      */
     public function test_pending_queue_number_shifts_after_earlier_booking_rejected(): void
     {
-        $service = app(\App\Services\BookingService::class);
-
         // Booking 1 (submitted jam 08:00)
         $b1 = Booking::create([
             'user_id' => $this->visitor->id,
@@ -480,8 +477,8 @@ class BookingFlowTest extends TestCase
         ]);
 
         // Antrian d1 = 1, d2 = 2
-        $this->assertEquals(1, $service->pendingQueuePosition($d1));
-        $this->assertEquals(2, $service->pendingQueuePosition($d2));
+        $this->assertEquals(1, $d1->pendingQueuePosition());
+        $this->assertEquals(2, $d2->pendingQueuePosition());
 
         // d1 ditolak Kaprodi
         $this->actingAs($this->kaprodi);
@@ -492,7 +489,7 @@ class BookingFlowTest extends TestCase
 
         // Sekarang antrian d2 bergeser menjadi 1!
         $d2Refreshed = $b2->fresh()->details()->where('room_id', $this->adv1->id)->first();
-        $this->assertEquals(1, $service->pendingQueuePosition($d2Refreshed));
+        $this->assertEquals(1, $d2Refreshed->pendingQueuePosition());
     }
 
     /**
@@ -523,7 +520,7 @@ class BookingFlowTest extends TestCase
             'day_of_week' => 1,
             'start_time' => '08:00',
             'end_time' => '10:00',
-            'schedule_type' => ScheduleType::REGULAR,
+            'schedule_type' => ScheduleType::THEORY->value,
         ]);
 
         // Visitor buka halaman utama / kalender

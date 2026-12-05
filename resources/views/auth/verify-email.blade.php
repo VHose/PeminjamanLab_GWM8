@@ -24,9 +24,9 @@
                 @endif
 
                 <div class="card bg-light border-0 p-3 text-start small mb-4">
-                    <div class="fw-semibold mb-1">Tahap 1 dari 2: Verifikasi Email</div>
+                    <div class="fw-semibold mb-1">Tahap 1 dari 2: Verifikasi Email (Maksimal 24 Jam)</div>
                     <p class="text-secondary mb-0">
-                        Sistem memerlukan konfirmasi email untuk memastikan akun Anda aktif dan dapat menerima notifikasi status peminjaman. Setelah email terverifikasi, akun Anda akan diverifikasi oleh Kepala Lab / Staf Lab pada Tahap 2.
+                        Sistem memerlukan konfirmasi email dalam waktu maksimal <strong>24 jam</strong> sejak pendaftaran. Jika melewati 24 jam belum diverifikasi, pendaftaran akun akan dibatalkan otomatis oleh sistem. Setelah email terverifikasi, akun Anda akan ditinjau oleh Kepala Lab / Staf Lab pada Tahap 2.
                     </p>
                 </div>
 

@@ -50,7 +50,7 @@
     @if($pendingVisitorCount > 0)
         <div class="alert alert-warning d-flex justify-content-between align-items-center mb-4 shadow-sm">
             <div><strong>Pemberitahuan Pendaftar Baru:</strong> Terdapat <strong>{{ $pendingVisitorCount }} akun visitor baru</strong> yang menunggu persetujuan Anda.</div>
-            <a href="{{ route('admin.visitor-approvals.index', ['status' => 'pending']) }}" class="btn btn-sm btn-warning text-dark fw-bold text-nowrap ms-3">Tinjau & Setujui</a>
+            <a href="{{ route('admin.users.index', ['tab' => 'visitors', 'status' => 'pending']) }}" class="btn btn-sm btn-warning text-dark fw-bold text-nowrap ms-3">Tinjau & Setujui</a>
         </div>
     @endif
 @endauth
@@ -237,7 +237,7 @@
                                     data-slot-idx="{{ $row['slot_idx'] }}"
                                     title="Klik atau geser untuk memblok waktu peminjaman di {{ $cell['room_label'] }}"></td>
                             @else
-                                <td class="col-room unbookable-slot p-0" data-bookable="0" title="Tidak dapat dipinjam (minimal pengajuan H+2)"></td>
+                                <td class="col-room unbookable-slot p-0" data-bookable="0" title="{{ $isInternal ? 'Tidak dapat dipinjam (waktu telah lewat atau hari Minggu)' : 'Tidak dapat dipinjam (minimal pengajuan H-2 atau hari Minggu)' }}"></td>
                             @endif
                         @endforeach
                     </tr>
@@ -297,7 +297,7 @@
     </div>
 </div>
 
-@if(auth()->check() && auth()->user()->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab', 'Dosen', 'Kepala_Prodi'))
+@if(auth()->check() && auth()->user()->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab'))
 <div class="modal fade" id="overrideSessionModal" tabindex="-1" aria-labelledby="overrideSessionModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow">
@@ -765,7 +765,7 @@ $(document).ready(function () {
 
                 return isBookable
                     ? `<td class="col-room empty-slot bg-white p-0" data-bookable="${bookableFlag}" data-room-id="${escapeHtml(room.id)}" data-date="${escapeHtml(targetDateStr)}" data-slot-idx="${slotIdx}" title="Klik atau geser untuk memblok waktu peminjaman di ${escapeHtml(room.label)}"></td>`
-                    : `<td class="col-room unbookable-slot p-0" data-bookable="0" title="Tidak dapat dipinjam (minimal pengajuan H+2)"></td>`;
+                    : `<td class="col-room unbookable-slot p-0" data-bookable="0" title="${scheduleData.is_internal ? 'Tidak dapat dipinjam (waktu telah lewat atau hari Minggu)' : 'Tidak dapat dipinjam (minimal pengajuan H-2 atau hari Minggu)'}"></td>`;
             }).join('');
 
             return `<tr><td class="col-jam table-light fw-bold text-secondary py-2" style="font-size: 0.78rem; white-space: nowrap;">${escapeHtml(slot.label)}</td>${cellsHtml}</tr>`;
@@ -867,7 +867,12 @@ $(document).ready(function () {
             const nowMs = Date.now();
             if (nowMs - lastUnbookableNoticeAt > 1500 && window.showAppToast) {
                 lastUnbookableNoticeAt = nowMs;
-                window.showAppToast('Jadwal ini tidak dapat dipinjam. Pengajuan peminjaman wajib minimal H+2 (2 hari sebelum waktu kegiatan).', 'warning');
+                window.showAppToast(
+                    scheduleData.is_internal
+                        ? 'Jadwal ini tidak dapat dipinjam (waktu kegiatan sudah terlewat atau laboratorium tutup pada hari Minggu).'
+                        : 'Jadwal ini tidak dapat dipinjam. Pengajuan peminjaman oleh visitor wajib minimal H-2 sebelum tanggal kegiatan.',
+                    'warning'
+                );
             }
             return;
         }

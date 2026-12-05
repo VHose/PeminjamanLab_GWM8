@@ -12,87 +12,12 @@ use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
-use Illuminate\View\View;
 
 class PeriodRoleController extends Controller
 {
-    public function index(Request $request): View
-    {
-        $allPeriods = Period::orderByDesc('start_date')->get();
-        $selectedPeriodId = $request->query('period_id', Period::where('is_active', true)->value('id') ?? $allPeriods->first()?->id);
-
-        $selectedPeriod = Period::find($selectedPeriodId);
-        $search = $request->query('search');
-
-        $userRoles = collect();
-        $groupedUsers = collect();
-        $invalidEmailUsers = collect();
-
-        if ($selectedPeriod) {
-            $userRolesQuery = UserRole::with(['user.studyProgram', 'role'])
-                ->where('period_id', $selectedPeriod->id);
-
-            if ($search) {
-                $userRolesQuery->where(function ($q) use ($search) {
-                    $q->whereHas('user', function ($uq) use ($search) {
-                        $uq->where('name', 'like', "%{$search}%")
-                           ->orWhere('id', 'like', "%{$search}%")
-                           ->orWhere('email', 'like', "%{$search}%");
-                    })->orWhereHas('role', function ($rq) use ($search) {
-                        $rq->where('name', 'like', "%{$search}%");
-                    });
-                });
-            }
-
-            $userRoles = $userRolesQuery->get();
-
-            $groupedCollection = $userRoles->groupBy('user_id')->map(function ($roles) {
-                return (object) [
-                    'user' => $roles->first()->user,
-                    'roles' => $roles->pluck('role'),
-                    'user_roles' => $roles,
-                ];
-            })->values();
-
-            $currentPage = Paginator::resolveCurrentPage();
-            $perPage = 20;
-            $itemsForCurrentPage = $groupedCollection->slice(($currentPage - 1) * $perPage, $perPage)->values();
-            $groupedUsers = new LengthAwarePaginator(
-                $itemsForCurrentPage,
-                $groupedCollection->count(),
-                $perPage,
-                $currentPage,
-                ['path' => Paginator::resolveCurrentPath(), 'query' => $request->query()]
-            );
-
-            $userIdsInPeriod = $userRoles->pluck('user_id')->unique();
-            $invalidEmailUsers = User::whereIn('id', $userIdsInPeriod)
-                ->where('email', 'like', '%@belum-diisi.invalid')
-                ->get();
-        } else {
-            $groupedUsers = new LengthAwarePaginator([], 0, 20);
-        }
-
-        $allRoles = Role::orderBy('id')->get();
-        $studyPrograms = StudyProgram::where('is_active', true)->orderBy('id')->get();
-
-        return view('admin.period_roles.index', compact(
-            'allPeriods',
-            'selectedPeriod',
-            'userRoles',
-            'groupedUsers',
-            'invalidEmailUsers',
-            'allRoles',
-            'studyPrograms',
-            'search'
-        ));
-    }
-
     public function copy(CopyPeriodRolesRequest $request): RedirectResponse
     {
         $fromId = $request->input('from_period_id');
@@ -102,8 +27,8 @@ class PeriodRoleController extends Controller
         $toPeriod = Period::findOrFail($toId);
 
         $sourceRoles = UserRole::where('period_id', $fromId)->get();
-
         $copiedCount = 0;
+
         foreach ($sourceRoles as $sr) {
             $exists = UserRole::where([
                 'user_id' => $sr->user_id,
@@ -136,27 +61,17 @@ class PeriodRoleController extends Controller
 
     public function upload(UploadStaffRequest $request): RedirectResponse
     {
-        $periodId = $request->input('period_id');
-        $period = Period::findOrFail($periodId);
-
-        $lines = [];
-        if ($request->hasFile('staff_file')) {
-            $content = file_get_contents($request->file('staff_file')->getRealPath());
-            $lines = preg_split("/\r\n|\n|\r/", $content);
-        } elseif ($request->filled('staff_text')) {
-            $lines = preg_split("/\r\n|\n|\r/", $request->input('staff_text'));
-        }
+        $period = Period::findOrFail($request->input('period_id'));
+        $lines = $this->extractStaffLines($request);
 
         $rolesByName = Role::all()->keyBy(fn ($r) => strtolower($r->name));
         $prodiIds = StudyProgram::pluck('id')->all();
-
         $processedCount = 0;
-        $now = now();
 
-        DB::transaction(function () use ($lines, $period, $rolesByName, $prodiIds, $now, &$processedCount) {
-            foreach ($lines as $line) {
-                $line = trim($line);
-                if (empty($line) || str_starts_with($line, '#')) {
+        DB::transaction(function () use ($lines, $period, $rolesByName, $prodiIds, &$processedCount) {
+            foreach ($lines as $rawLine) {
+                $line = trim($rawLine);
+                if ($line === '' || str_starts_with($line, '#')) {
                     continue;
                 }
 
@@ -186,35 +101,7 @@ class PeriodRoleController extends Controller
                     $prodiId = in_array($prefix, $prodiIds, true) ? $prefix : '00';
                 }
 
-                $user = User::find($nik);
-                $initialPassword = strtolower($role->name) === 'dosen'
-                    ? Hash::make($nik . $nik)
-                    : Hash::make(Str::random(32));
-                if (! $user) {
-                    $user = User::create([
-                        'id' => $nik,
-                        'study_program_id' => $prodiId,
-                        'name' => $name,
-                        'email' => $email,
-                        'password' => $initialPassword,
-                        'is_active' => true,
-                        'status' => 'active',
-                        'email_verified_at' => now(),
-                    ]);
-                } else {
-                    $user->update([
-                        'name' => $name,
-                        'email' => $email,
-                        'study_program_id' => $prodiId ?? $user->study_program_id,
-                    ]);
-                }
-
-                UserRole::firstOrCreate([
-                    'user_id' => $user->id,
-                    'role_id' => $role->id,
-                    'period_id' => $period->id,
-                ]);
-
+                $this->upsertUserAndAssignRole($nik, $name, $email, $prodiId, $role, $period);
                 $processedCount++;
             }
         });
@@ -232,6 +119,58 @@ class PeriodRoleController extends Controller
             ->with('success', "Berhasil memproses {$processedCount} data staf untuk periode {$period->name}.");
     }
 
+    private function extractStaffLines(UploadStaffRequest $request): array
+    {
+        if ($request->hasFile('staff_file')) {
+            $content = file_get_contents($request->file('staff_file')->getRealPath());
+            return preg_split("/\r\n|\n|\r/", (string) $content) ?: [];
+        }
+
+        if ($request->filled('staff_text')) {
+            return preg_split("/\r\n|\n|\r/", (string) $request->input('staff_text')) ?: [];
+        }
+
+        return [];
+    }
+
+    private function upsertUserAndAssignRole(
+        string $nik,
+        string $name,
+        string $email,
+        string $prodiId,
+        Role $role,
+        Period $period
+    ): void {
+        $user = User::find($nik);
+
+        if (! $user) {
+            $rawPassword = strtolower($role->name) === 'dosen' ? $nik . $nik : Str::random(32);
+
+            $user = User::create([
+                'id' => $nik,
+                'study_program_id' => $prodiId,
+                'name' => $name,
+                'email' => $email,
+                'password' => Hash::make($rawPassword),
+                'is_active' => true,
+                'status' => 'active',
+                'email_verified_at' => now(),
+            ]);
+        } else {
+            $user->update([
+                'name' => $name,
+                'email' => $email,
+                'study_program_id' => $prodiId ?: $user->study_program_id,
+            ]);
+        }
+
+        UserRole::firstOrCreate([
+            'user_id' => $user->id,
+            'role_id' => $role->id,
+            'period_id' => $period->id,
+        ]);
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
@@ -246,16 +185,18 @@ class PeriodRoleController extends Controller
         $user = User::find($validated['user_id']);
         if (! $user) {
             $assignedRole = Role::find($validated['role_id']);
-            $defaultPwd = ($assignedRole && strtolower($assignedRole->name) === 'dosen')
-                ? Hash::make($validated['user_id'] . $validated['user_id'])
-                : Hash::make(Str::random(32));
+            if ($assignedRole && strtolower($assignedRole->name) === 'dosen') {
+                $rawPassword = $validated['user_id'] . $validated['user_id'];
+            } else {
+                $rawPassword = Str::random(32);
+            }
 
             $user = User::create([
                 'id' => $validated['user_id'],
                 'name' => $validated['name'] ?? $validated['user_id'],
                 'email' => $validated['email'] ?? ($validated['user_id'] . '@maranatha.ac.id'),
                 'study_program_id' => $validated['study_program_id'] ?? '00',
-                'password' => $defaultPwd,
+                'password' => Hash::make($rawPassword),
                 'is_active' => true,
                 'status' => 'active',
                 'email_verified_at' => now(),

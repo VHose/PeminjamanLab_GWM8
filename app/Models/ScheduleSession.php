@@ -153,18 +153,14 @@ class ScheduleSession extends Model
         $periodId = $period->id;
 
         if (! isset($calendarCache[$periodId])) {
-            $calendarService = app(\App\Services\PeriodWeekCalendar::class);
-            $holidays = $period->holidays()->get(['start_date', 'end_date', 'note'])->toArray();
-            $calendar = $calendarService->buildCalendar(
-                $period->start_date->toDateString(),
-                $period->end_date->toDateString(),
-                $period->uts_start?->toDateString(),
-                $period->uts_end?->toDateString(),
-                $period->uas_start?->toDateString(),
-                $period->uas_end?->toDateString(),
-                $holidays
-            );
-            $calendarCache[$periodId] = array_values(array_filter($calendar, fn ($w) => $w['type'] === \App\Enums\WeekType::KULIAH));
+            $calendar = $period->weekCalendar();
+            $kuliahOnly = [];
+            foreach ($calendar as $week) {
+                if ($week['type'] === \App\Enums\WeekType::KULIAH) {
+                    $kuliahOnly[] = $week;
+                }
+            }
+            $calendarCache[$periodId] = $kuliahOnly;
         }
 
         $kuliahWeeks = $calendarCache[$periodId];
@@ -176,5 +172,93 @@ class ScheduleSession extends Model
 
         $dayIndex = ($this->schedule?->day_of_week ?? 1) - 1;
         return $targetWeek['days'][$dayIndex]['date'] ?? null;
+    }
+
+    /**
+     * Mengambil semua sesi kuliah aktif pada ruangan dan tanggal tertentu (memperhatikan override ruangan).
+     */
+    public static function activeForRoomOnDate(string $roomId, string $dateStr)
+    {
+        return static::with('schedule')
+            ->where('session_date', $dateStr)
+            ->where('is_active', true)
+            ->where(function ($q) use ($roomId) {
+                $q->where('room_id', $roomId)
+                  ->orWhere(function ($sub) use ($roomId) {
+                      $sub->whereNull('room_id')
+                          ->whereHas('schedule', fn ($sc) => $sc->where('room_id', $roomId));
+                  });
+            })
+            ->get();
+    }
+
+    /**
+     * Mengecek apakah sesi pertemuan ini bentrok dengan booking disetujui atau kuliah aktif lain.
+     * Mengembalikan pesan error jika bentrok, atau null jika aman.
+     */
+    public function findConflict(
+        ?string $targetRoomId = null,
+        ?string $targetDate = null,
+        ?string $targetStartTime = null,
+        ?string $targetEndTime = null
+    ): ?string {
+        $roomId = (string) ($targetRoomId ?? $this->effectiveRoomId());
+        $dateStr = $targetDate ?? $this->session_date->toDateString();
+
+        $rawStart = $targetStartTime ?? $this->effectiveStartTime();
+        $rawEnd = $targetEndTime ?? $this->effectiveEndTime();
+
+        $startTimeStr = strlen($rawStart) === 5 ? $rawStart . ':00' : $rawStart;
+        $endTimeStr = strlen($rawEnd) === 5 ? $rawEnd . ':00' : $rawEnd;
+
+        // 1. Cek bentrok dengan peminjaman yang sudah disetujui (APPROVED)
+        $approvedConflict = BookingDetail::with('booking')
+            ->where('room_id', $roomId)
+            ->whereDate('booking_date', $dateStr)
+            ->where('status', \App\Enums\BookingDetailStatus::APPROVED)
+            ->where('start_time', '<', $endTimeStr)
+            ->where('end_time', '>', $startTimeStr)
+            ->first();
+
+        if ($approvedConflict) {
+            $pic = $approvedConflict->booking?->pic_name ?? 'Peminjam';
+            $bId = $approvedConflict->booking_id;
+            $timeSpan = substr($approvedConflict->start_time, 0, 5) . ' - ' . substr($approvedConflict->end_time, 0, 5);
+            return "Bentrok dengan peminjaman ruangan yang telah disetujui (#{$bId} oleh {$pic} jam {$timeSpan}).";
+        }
+
+        // 2. Cek bentrok dengan jadwal kuliah aktif lain (kecuali sesama kelas gabungan di minggu yang sama)
+        $combinedScheduleIds = $this->combinedScheduleIds();
+
+        $otherSessions = static::with(['schedule.course'])
+            ->where('session_date', $dateStr)
+            ->where('is_active', true)
+            ->where(function ($q) use ($combinedScheduleIds) {
+                $q->whereNotIn('schedule_id', $combinedScheduleIds)
+                  ->orWhere('week_no', '!=', $this->week_no);
+            })
+            ->where(function ($q) use ($roomId) {
+                $q->where('room_id', $roomId)
+                  ->orWhere(function ($sub) use ($roomId) {
+                      $sub->whereNull('room_id')
+                          ->whereHas('schedule', fn ($sc) => $sc->where('room_id', $roomId));
+                  });
+            })
+            ->get();
+
+        foreach ($otherSessions as $other) {
+            $otherStart = $other->effectiveStartTime();
+            $otherRawEnd = $other->effectiveEndTime();
+            $otherBlockedEnd = BookingDetail::roundUpToBlock($otherRawEnd) . ':00';
+
+            if ($otherStart < $endTimeStr && $otherBlockedEnd > $startTimeStr) {
+                $courseName = $other->schedule?->displayCourseName() ?? 'Kuliah';
+                $classCode = $other->schedule?->class_code ?? '';
+                $timeSpan = substr($otherStart, 0, 5) . ' - ' . substr($otherRawEnd, 0, 5);
+                return "Bentrok dengan jadwal kuliah aktif lain ({$courseName} Kelas {$classCode} jam {$timeSpan}).";
+            }
+        }
+
+        return null;
     }
 }

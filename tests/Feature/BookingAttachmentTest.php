@@ -140,14 +140,14 @@ class BookingAttachmentTest extends TestCase
         $this->assertCount(0, $booking->attachments);
     }
 
-    public function test_booking_can_be_submitted_with_optional_attachments(): void
+    public function test_booking_can_be_submitted_with_single_attachment_hashed_and_rejects_oversized_or_multiple(): void
     {
         $targetDate = now()->addDays(3);
         if ($targetDate->isSunday()) {
             $targetDate->addDay();
         }
 
-        $poster = UploadedFile::fake()->image('poster_seminar.png', 800, 600)->size(1200);
+        // 1. Positif: 1 berkas <= 2 MB disimpan dengan nama terenkripsi via store()
         $letter = UploadedFile::fake()->create('surat_permohonan.pdf', 800, 'application/pdf');
 
         $response = $this->actingAs($this->user)->post(route('bookings.store'), [
@@ -162,24 +162,56 @@ class BookingAttachmentTest extends TestCase
                     'end' => '15:00',
                 ],
             ],
-            'attachments' => [$poster, $letter],
+            'attachment' => $letter,
         ]);
 
         $response->assertSessionHasNoErrors();
 
         $booking = Booking::where('user_id', $this->user->id)->where('purpose', 'Workshop UI/UX Design')->first();
         $this->assertNotNull($booking);
-        $this->assertCount(2, $booking->attachments);
+        $this->assertCount(1, $booking->attachments);
 
-        $attachment1 = $booking->attachments->firstWhere('original_name', 'poster_seminar.png');
-        $this->assertNotNull($attachment1);
-        $this->assertTrue($attachment1->is_image);
-        Storage::disk('local')->assertExists($attachment1->path);
+        $attachment = $booking->attachments->first();
+        $this->assertSame('surat_permohonan.pdf', $attachment->original_name);
+        $this->assertNotEmpty($attachment->stored_path);
+        $this->assertNotSame('surat_permohonan.pdf', basename($attachment->stored_path));
+        $this->assertTrue($attachment->is_pdf);
+        Storage::disk('local')->assertExists($attachment->path);
 
-        $attachment2 = $booking->attachments->firstWhere('original_name', 'surat_permohonan.pdf');
-        $this->assertNotNull($attachment2);
-        $this->assertTrue($attachment2->is_pdf);
-        Storage::disk('local')->assertExists($attachment2->path);
+        // 2. Negatif: ukuran berkas > 2 MB (2500 KB) ditolak
+        $oversized = UploadedFile::fake()->create('lampiran_besar.pdf', 2500, 'application/pdf');
+        $this->actingAs($this->user)->post(route('bookings.store'), [
+            'pic_name' => 'Valentino Hose',
+            'pic_phone' => '08123456789',
+            'purpose' => 'Workshop Gagal Ukuran',
+            'slots' => [
+                [
+                    'room_id' => 'ADV1',
+                    'date' => $targetDate->toDateString(),
+                    'start' => '15:00',
+                    'end' => '17:00',
+                ],
+            ],
+            'attachment' => $oversized,
+        ])->assertSessionHasErrors('attachment');
+
+        // 3. Negatif: lebih dari 1 berkas ditolak
+        $poster = UploadedFile::fake()->image('poster.png', 400, 300)->size(200);
+        $extraLetter = UploadedFile::fake()->create('surat2.pdf', 200, 'application/pdf');
+        $this->actingAs($this->user)->post(route('bookings.store'), [
+            'pic_name' => 'Valentino Hose',
+            'pic_phone' => '08123456789',
+            'purpose' => 'Workshop Gagal Multi Berkas',
+            'slots' => [
+                [
+                    'room_id' => 'ADV1',
+                    'date' => $targetDate->toDateString(),
+                    'start' => '15:00',
+                    'end' => '17:00',
+                ],
+            ],
+            'attachments' => [$poster, $extraLetter],
+        ])->assertSessionHasErrors('attachments');
     }
 
     public function test_only_authorized_user_can_access_booking_attachments(): void

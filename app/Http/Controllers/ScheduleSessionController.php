@@ -6,52 +6,30 @@ use App\Http\Requests\UpdateScheduleSessionRequest;
 use App\Models\ActivityLog;
 use App\Models\Room;
 use App\Models\ScheduleSession;
-use App\Services\BookingService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class ScheduleSessionController extends Controller
 {
     /**
-     * Membatalkan (meliburkan) atau mengaktifkan kembali satu pertemuan kuliah langsung dari tabel jadwal.
-     * Jika jadwal merupakan kelas gabungan (Gabung), seluruh jadwal gabungan di slot tersebut ikut disinkronkan.
+     * Meliburkan atau mengaktifkan kembali satu pertemuan kuliah beserta kelas gabungannya.
      */
     public function toggle(
         Request $request,
         int $scheduleId,
-        int $weekNo,
-        BookingService $bookingService
+        int $weekNo
     ): RedirectResponse|JsonResponse {
-        $session = ScheduleSession::with(['schedule.course', 'schedule.lecturer'])
-            ->where('schedule_id', $scheduleId)
-            ->where('week_no', $weekNo)
-            ->firstOrFail();
+        [$session, $siblings] = $this->findAuthorizedSession($request, $scheduleId, $weekNo);
+        [$courseName, $classCode, $dateFormatted] = $this->resolveSessionDisplay($session, $siblings);
 
-        $siblings = $session->combinedSessions();
-
-        abort_unless(
-            $request->user()?->canManageSchedule($session->schedule, $siblings->pluck('schedule')),
-            403,
-            'Anda hanya dapat mengubah jadwal mata kuliah yang Anda ajar sendiri.'
-        );
-
-        // Pilih nama mata kuliah utama (utamakan yang bukan label Gabung)
-        $primarySession = $siblings->sortBy([
-            fn ($s) => stripos($s->schedule?->course?->name ?? '', 'Gabung') !== false ? 1 : 0,
-            fn ($s) => $s->schedule_id,
-        ])->first() ?? $session;
-
-        $courseName = $primarySession->schedule?->course?->name ?? 'Kuliah';
-        $classCode = $primarySession->schedule?->class_code ?? '';
-        $dateFormatted = $session->session_date->format('d/m/Y');
-
-        // Jika salah satu dari kelas gabungan masih aktif (atau sesi yang diklik aktif), aksi adalah meliburkan semuanya.
-        // Namun jika sesi yang diklik berstatus nonaktif, pengguna berniat mengaktifkannya kembali.
-        $targetActive = $request->has('is_active')
-            ? $request->boolean('is_active')
-            : (! $session->is_active);
+        if ($request->has('is_active')) {
+            $targetActive = $request->boolean('is_active');
+        } else {
+            $targetActive = ! $session->is_active;
+        }
 
         if (! $targetActive) {
             $request->validate([
@@ -77,6 +55,7 @@ class ScheduleSessionController extends Controller
             );
 
             $msg = "Pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode} pada {$dateFormatted} berhasil diliburkan.";
+
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => true,
@@ -91,11 +70,11 @@ class ScheduleSessionController extends Controller
             return back()->with('success', $msg);
         }
 
-        // Aksi: Aktifkan kembali pertemuan kuliah (cek bentrok di luar sesama kelas gabungan)
-        $conflictMessage = $bookingService->checkSessionConflict($session);
-
+        // Aktifkan kembali: wajib bebas bentrok dengan peminjaman atau kuliah lain
+        $conflictMessage = $session->findConflict();
         if ($conflictMessage !== null) {
             $errMsg = "Tidak dapat mengaktifkan pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode}: {$conflictMessage}";
+
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -124,6 +103,7 @@ class ScheduleSessionController extends Controller
         );
 
         $msg = "Pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode} pada {$dateFormatted} berhasil diaktifkan kembali.";
+
         if ($request->expectsJson()) {
             return response()->json([
                 'success' => true,
@@ -144,41 +124,20 @@ class ScheduleSessionController extends Controller
     public function update(
         UpdateScheduleSessionRequest $request,
         int $scheduleId,
-        int $weekNo,
-        BookingService $bookingService
+        int $weekNo
     ): RedirectResponse {
-        $session = ScheduleSession::with(['schedule.course', 'schedule.lecturer', 'schedule.room', 'room'])
-            ->where('schedule_id', $scheduleId)
-            ->where('week_no', $weekNo)
-            ->firstOrFail();
+        [$session, $siblings] = $this->findAuthorizedSession($request, $scheduleId, $weekNo);
+        [$courseName, $classCode, $dateFormatted] = $this->resolveSessionDisplay($session, $siblings);
 
-        $siblings = $session->combinedSessions();
-
-        abort_unless(
-            $request->user()?->canManageSchedule($session->schedule, $siblings->pluck('schedule')),
-            403,
-            'Anda hanya dapat mengubah jadwal mata kuliah yang Anda ajar sendiri.'
-        );
-
-        $primarySession = $siblings->sortBy([
-            fn ($s) => stripos($s->schedule?->course?->name ?? '', 'Gabung') !== false ? 1 : 0,
-            fn ($s) => $s->schedule_id,
-        ])->first() ?? $session;
-
-        $courseName = $primarySession->schedule?->course?->name ?? 'Kuliah';
-        $classCode = $primarySession->schedule?->class_code ?? '';
-        $dateFormatted = $session->session_date->format('d/m/Y');
-
-        // 1. Reset override jika clear_override == true
         if ($request->boolean('clear_override')) {
             foreach ($siblings as $sib) {
                 $defaultDate = $sib->defaultSessionDate() ?? $sib->session_date->toDateString();
                 $sib->update([
                     'session_date' => $defaultDate,
-                    'room_id'      => $sib->schedule->room_id,
-                    'start_time'   => $sib->schedule->start_time,
-                    'end_time'     => $sib->schedule->end_time,
-                    'note'         => null,
+                    'room_id' => $sib->schedule->room_id,
+                    'start_time' => $sib->schedule->start_time,
+                    'end_time' => $sib->schedule->end_time,
+                    'note' => null,
                 ]);
             }
 
@@ -194,16 +153,15 @@ class ScheduleSessionController extends Controller
             return back()->with('success', "Override pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode} ({$dateFormatted}) berhasil direset ke jadwal induk.");
         }
 
-        // 2. Ambil input override
-        $targetDate = $request->filled('session_date') ? $request->input('session_date') : $session->session_date->toDateString();
+        $targetDate = $request->filled('session_date')
+            ? $request->input('session_date')
+            : $session->session_date->toDateString();
         $targetRoomId = $request->filled('room_id') ? $request->input('room_id') : null;
         $targetStartTime = $request->filled('start_time') ? $request->input('start_time') : null;
         $targetEndTime = $request->filled('end_time') ? $request->input('end_time') : null;
         $note = $request->filled('note') ? $request->input('note') : null;
 
-        // 3. Validasi konflik jadwal via BookingService (mengecualikan sesama kelas gabungan)
-        $conflict = $bookingService->checkSessionConflict(
-            $session,
+        $conflict = $session->findConflict(
             $targetRoomId,
             $targetDate,
             $targetStartTime,
@@ -214,41 +172,21 @@ class ScheduleSessionController extends Controller
             return back()->withErrors(['error' => $conflict])->withInput();
         }
 
-        // Format waktu ke HH:mm:ss jika ada
-        $formattedStartTime = $targetStartTime ? (strlen($targetStartTime) === 5 ? $targetStartTime . ':00' : $targetStartTime) : null;
-        $formattedEndTime = $targetEndTime ? (strlen($targetEndTime) === 5 ? $targetEndTime . ':00' : $targetEndTime) : null;
-
+        $formattedStartTime = $this->padSeconds($targetStartTime);
+        $formattedEndTime = $this->padSeconds($targetEndTime);
         $originalDateStr = $session->session_date->toDateString();
 
-        // 4. Simpan override ke seluruh sesi dalam kelompok gabungan
         foreach ($siblings as $sib) {
             $sib->update([
                 'session_date' => $targetDate,
-                'room_id'      => $targetRoomId ?? $sib->room_id,
-                'start_time'   => $formattedStartTime ?? $sib->start_time,
-                'end_time'     => $formattedEndTime ?? $sib->end_time,
-                'note'         => $note,
+                'room_id' => $targetRoomId ?? $sib->room_id,
+                'start_time' => $formattedStartTime ?? $sib->start_time,
+                'end_time' => $formattedEndTime ?? $sib->end_time,
+                'note' => $note,
             ]);
         }
 
-        // 5. Catat ActivityLog
-        $descParts = [];
-        if ($targetDate !== $originalDateStr) {
-            $newDateCarbon = Carbon::parse($targetDate);
-            $dayName = $newDateCarbon->locale('id')->isoFormat('dddd');
-            $descParts[] = "hari/tanggal → {$dayName}, {$newDateCarbon->format('d/m/Y')}";
-        }
-        if ($targetRoomId) {
-            $newRoomName = Room::find($targetRoomId)?->name ?? $targetRoomId;
-            $descParts[] = "ruangan → {$newRoomName}";
-        }
-        if ($targetStartTime && $targetEndTime) {
-            $descParts[] = "waktu → {$targetStartTime}–{$targetEndTime}";
-        }
-        if ($note) {
-            $descParts[] = "Catatan: {$note}";
-        }
-        $changeDesc = !empty($descParts) ? implode(', ', $descParts) : 'Perubahan override disimpan.';
+        $changeDesc = $this->buildOverrideLogDescription($originalDateStr, $targetDate, $targetRoomId, $targetStartTime, $targetEndTime, $note);
 
         ActivityLog::record(
             $request->user()->id,
@@ -260,5 +198,86 @@ class ScheduleSessionController extends Controller
         );
 
         return back()->with('success', "Override pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode} ({$dateFormatted}) berhasil disimpan.");
+    }
+
+    private function findAuthorizedSession(Request $request, int $scheduleId, int $weekNo): array
+    {
+        $session = ScheduleSession::with(['schedule.course', 'schedule.lecturer', 'schedule.room', 'room'])
+            ->where('schedule_id', $scheduleId)
+            ->where('week_no', $weekNo)
+            ->firstOrFail();
+
+        $siblings = $session->combinedSessions();
+
+        abort_unless(
+            $request->user()?->canManageSchedule($session->schedule, $siblings->pluck('schedule')),
+            403,
+            'Anda hanya dapat mengubah jadwal mata kuliah yang Anda ajar sendiri.'
+        );
+
+        return [$session, $siblings];
+    }
+
+    private function resolveSessionDisplay(ScheduleSession $session, Collection $siblings): array
+    {
+        // Utamakan mata kuliah induk yang tidak berlabel "Gabung" untuk judul notifikasi/log
+        $primarySession = $session;
+        $bestIsGabung = true;
+
+        foreach ($siblings as $sib) {
+            $name = $sib->schedule?->course?->name ?? '';
+            $isGabung = stripos($name, 'Gabung') !== false;
+
+            if (! $isGabung && ($bestIsGabung || $sib->schedule_id < $primarySession->schedule_id)) {
+                $primarySession = $sib;
+                $bestIsGabung = false;
+            } elseif ($bestIsGabung && $sib->schedule_id < $primarySession->schedule_id) {
+                $primarySession = $sib;
+            }
+        }
+
+        $courseName = $primarySession->schedule?->displayCourseName() ?? 'Kuliah';
+        $classCode = $primarySession->schedule?->class_code ?? '';
+        $dateFormatted = $session->session_date->format('d/m/Y');
+
+        return [$courseName, $classCode, $dateFormatted];
+    }
+
+    private function padSeconds(?string $time): ?string
+    {
+        if (! $time) {
+            return null;
+        }
+
+        return strlen($time) === 5 ? $time . ':00' : $time;
+    }
+
+    private function buildOverrideLogDescription(
+        string $originalDate,
+        string $targetDate,
+        ?string $targetRoomId,
+        ?string $targetStartTime,
+        ?string $targetEndTime,
+        ?string $note
+    ): string {
+        $parts = [];
+
+        if ($targetDate !== $originalDate) {
+            $newDate = Carbon::parse($targetDate);
+            $dayName = $newDate->locale('id')->isoFormat('dddd');
+            $parts[] = "hari/tanggal → {$dayName}, {$newDate->format('d/m/Y')}";
+        }
+        if ($targetRoomId) {
+            $newRoomName = Room::find($targetRoomId)?->name ?? $targetRoomId;
+            $parts[] = "ruangan → {$newRoomName}";
+        }
+        if ($targetStartTime && $targetEndTime) {
+            $parts[] = "waktu → {$targetStartTime}–{$targetEndTime}";
+        }
+        if ($note) {
+            $parts[] = "Catatan: {$note}";
+        }
+
+        return ! empty($parts) ? implode(', ', $parts) : 'Perubahan override disimpan.';
     }
 }

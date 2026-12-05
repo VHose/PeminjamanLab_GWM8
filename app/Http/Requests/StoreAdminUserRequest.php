@@ -8,7 +8,7 @@ class StoreAdminUserRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('Admin') || $this->user()?->hasRole('Kepala_Lab');
+        return $this->user()?->hasRole('Admin', 'Kepala_Lab') ?? false;
     }
 
     public function rules(): array

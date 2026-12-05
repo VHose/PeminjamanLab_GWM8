@@ -197,36 +197,28 @@
                             </a>
                         </li>
 
-                        @if(auth()->user()->hasRole('Kepala_Prodi', 'Kepala_Lab', 'Staf_Lab', 'Admin'))
+                        @if(auth()->user()->hasRole('Kepala_Prodi', 'Kepala_Lab'))
                             <div class="sidebar-heading">Validasi & Approval</div>
-                            @if(auth()->user()->hasRole('Kepala_Prodi', 'Kepala_Lab'))
-                                <li class="nav-item">
-                                    <a class="nav-link {{ request()->routeIs('approvals.*') ? 'active' : '' }}" href="{{ route('approvals.index') }}">
-                                        Persetujuan Peminjaman
-                                    </a>
-                                </li>
-                            @endif
-                            @if(auth()->user()->hasRole('Kepala_Lab', 'Staf_Lab', 'Admin'))
-                                <li class="nav-item">
-                                    <a class="nav-link d-flex justify-content-between align-items-center {{ request()->routeIs('admin.visitor-approvals.*') ? 'active' : '' }}" href="{{ route('admin.visitor-approvals.index') }}">
-                                        <span>Persetujuan Visitor</span>
-                                        @php
-                                            $pendingVisitors = $pendingVisitorCount ?? \App\Models\User::where('status', 'pending')->count();
-                                        @endphp
-                                        @if($pendingVisitors > 0)
-                                            <span class="badge rounded-pill bg-warning text-dark">{{ $pendingVisitors }}</span>
-                                        @endif
-                                    </a>
-                                </li>
-                            @endif
+                            <li class="nav-item">
+                                <a class="nav-link {{ request()->routeIs('approvals.*') ? 'active' : '' }}" href="{{ route('approvals.index') }}">
+                                    Persetujuan Peminjaman
+                                </a>
+                            </li>
                         @endif
 
                         @if(auth()->user()->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab', 'Kepala_Prodi'))
                             <div class="sidebar-heading">Manajemen Lab & Pengguna</div>
-                            @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
+                            @if(auth()->user()->hasRole('Kepala_Lab', 'Admin', 'Staf_Lab'))
+                                @php
+                                    $pendingVisitors = $pendingVisitorCount ?? \App\Models\User::where('status', 'pending')->whereNotNull('email_verified_at')->count();
+                                    $isUserOrVisitorActive = request()->routeIs('admin.users.*') || request()->routeIs('admin.period-roles.*') || request()->routeIs('admin.visitor-approvals.*');
+                                @endphp
                                 <li class="nav-item">
-                                    <a class="nav-link {{ request()->routeIs('admin.users.*') || request()->routeIs('admin.period-roles.*') ? 'active' : '' }}" href="{{ route('admin.users.index') }}">
-                                        Kelola Pengguna
+                                    <a class="nav-link d-flex justify-content-between align-items-center {{ $isUserOrVisitorActive ? 'active' : '' }}" href="{{ route('admin.users.index') }}">
+                                        <span>{{ auth()->user()->hasRole('Kepala_Lab', 'Admin') ? 'Kelola Pengguna & Visitor' : 'Persetujuan Visitor' }}</span>
+                                        @if($pendingVisitors > 0)
+                                            <span class="badge rounded-pill bg-warning text-dark">{{ $pendingVisitors }}</span>
+                                        @endif
                                     </a>
                                 </li>
                             @endif

@@ -41,11 +41,13 @@ class MasterController extends Controller
         $search = $request->input('search');
         $prodiFilter = $request->input('study_program_id');
 
-        $query = $config['model']::query()
-            ->when($type === 'courses', fn ($q) => $q->with('studyProgram'));
+        $query = $config['model']::query();
 
-        if ($type === 'courses' && $prodiFilter) {
-            $query->where('study_program_id', $prodiFilter);
+        if ($type === 'courses') {
+            $query->with('studyProgram');
+            if ($prodiFilter) {
+                $query->where('study_program_id', $prodiFilter);
+            }
         }
 
         if ($search) {

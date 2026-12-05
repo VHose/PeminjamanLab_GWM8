@@ -92,10 +92,23 @@
                                         @endforeach
                                     </select>
                                 </div>
+                                @php
+                                    $isInternalUser = auth()->user()->isInternal();
+                                    $minDateObj = $isInternalUser ? now()->startOfDay() : now()->startOfDay()->addDays(2);
+                                    $minDateStr = $minDateObj->toDateString();
+                                    $minDateLabel = $minDateObj->translatedFormat('l, d F Y');
+                                @endphp
                                 <div class="col-md-4">
                                     <label class="form-label fw-semibold">Hari & Tanggal <span class="text-danger">*</span></label>
-                                    <input class="form-control date-input" type="date" name="slots[0][date]" min="{{ now()->addDays(2)->toDateString() }}" required>
-                                    <div class="form-text small text-muted"><i class="bi bi-info-circle me-1"></i>Paling cepat <strong>{{ now()->addDays(2)->translatedFormat('l, d F Y') }}</strong> (minimal H+2).</div>
+                                    <input class="form-control date-input" type="date" name="slots[0][date]" min="{{ $minDateStr }}" required>
+                                    <div class="form-text small text-muted">
+                                        <i class="bi bi-info-circle me-1"></i>
+                                        @if($isInternalUser)
+                                            Internal: dapat memilih mulai hari ini (Senin - Sabtu).
+                                        @else
+                                            Paling cepat <strong>{{ $minDateLabel }}</strong> (minimal H-2).
+                                        @endif
+                                    </div>
                                 </div>
                                 <div class="col-md-2">
                                     <label class="form-label fw-semibold">Jam Mulai <span class="text-danger">*</span></label>
@@ -140,6 +153,12 @@
 
 @push('scripts')
 <script>
+const isInternalUser = @json($isInternalUser);
+const minDateStr = @json($minDateStr);
+const minDateLabel = @json($minDateLabel);
+const todayStr = @json(now()->toDateString());
+const currentTimeStr = @json(now()->format('H:i'));
+
 const standardSlots = [];
 for (let h = 7; h <= 21; h++) {
     standardSlots.push((h < 10 ? '0' : '') + h + ':00');
@@ -199,11 +218,12 @@ async function loadAvailability(slotItem) {
         return;
     }
 
-    // Cek minimal 2 hari dari sekarang (H+2)
-    const minDateStr = "{{ now()->addDays(2)->toDateString() }}";
+    // Cek batas minimal tanggal (H-2 kalender untuk Visitor; hari ini untuk Internal)
     if (dateVal < minDateStr) {
         alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal 2 hari dari sekarang (H+2). Paling cepat tanggal <strong>{{ now()->addDays(2)->translatedFormat("l, d F Y") }}</strong>.';
+        alertBox.innerHTML = isInternalUser
+            ? '<i class="bi bi-exclamation-triangle-fill me-1"></i> Tanggal peminjaman tidak boleh di masa lalu.'
+            : `<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal H-2. Paling cepat tanggal <strong>${minDateLabel}</strong>.`;
         alertBox.style.display = 'block';
         startSelect.disabled = true;
         endSelect.disabled = true;
@@ -251,7 +271,6 @@ function populateStartTimes(slotItem) {
     const unavailable = JSON.parse(slotItem.dataset.unavailable || '[]');
     const pending = JSON.parse(slotItem.dataset.pending || '[]');
     const dateVal = slotItem.querySelector('.date-input')?.value || '';
-    const minDateTimeStr = "{{ now()->addDays(2)->format('Y-m-d H:i') }}";
 
     startSelect.innerHTML = '<option value="">-- Jam Mulai --</option>';
     endSelect.innerHTML = '<option value="">-- Jam Selesai --</option>';
@@ -259,7 +278,7 @@ function populateStartTimes(slotItem) {
 
     let availableCount = 0;
     standardSlots.slice(0, -1).forEach(slotTime => {
-        if (dateVal && `${dateVal} ${slotTime}` < minDateTimeStr) {
+        if (isInternalUser && dateVal === todayStr && slotTime <= currentTimeStr) {
             return;
         }
         if (!isSlotBlocked(slotTime, unavailable)) {

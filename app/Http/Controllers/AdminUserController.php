@@ -19,6 +19,18 @@ class AdminUserController extends Controller
 {
     public function index(Request $request): View
     {
+        User::purgeExpiredUnverifiedVisitors();
+
+        $canManageUsers = $request->user()->hasRole('Admin', 'Kepala_Lab');
+
+        if (! $canManageUsers) {
+            $activeTab = 'visitors';
+        } elseif ($request->input('tab') === 'visitors') {
+            $activeTab = 'visitors';
+        } else {
+            $activeTab = 'users';
+        }
+
         $allPeriods = Period::orderByDesc('start_date')->get();
         $activePeriodId = Period::where('is_active', true)->value('id') ?? $allPeriods->first()?->id;
         $selectedPeriodId = $request->query('period_id', $activePeriodId);
@@ -32,11 +44,49 @@ class AdminUserController extends Controller
         $prodiFilter = $request->query('study_program_id');
         $statusFilter = $request->query('is_active');
 
-        // Query directly from User table to show all users including newly registered ones
-        $query = User::with([
-            'studyProgram',
-            'userRoles.role',
-        ]);
+        $users = collect();
+        if ($canManageUsers) {
+            $users = $this->getFilteredInternalUsers(
+                $request,
+                $activeTab === 'users' ? $search : null,
+                $selectedPeriodId
+            );
+        }
+
+        $visitorSearch = $activeTab === 'visitors' ? $search : null;
+        $visitorUsers = $this->getFilteredVisitorUsers($request, $visitorSearch);
+
+        $pendingVisitorBadgeCount = User::where('status', 'pending')
+            ->whereNotNull('email_verified_at')
+            ->count();
+
+        $allRoles = Role::orderBy('id')->get();
+        $studyPrograms = StudyProgram::orderBy('id')->get();
+
+        return view('admin.users.index', compact(
+            'canManageUsers',
+            'activeTab',
+            'users',
+            'visitorUsers',
+            'pendingVisitorBadgeCount',
+            'allPeriods',
+            'selectedPeriod',
+            'selectedPeriodId',
+            'activePeriodId',
+            'allRoles',
+            'studyPrograms',
+            'search',
+            'roleFilter',
+            'prodiFilter',
+            'statusFilter'
+        ));
+    }
+
+    private function getFilteredInternalUsers(Request $request, ?string $search, ?int $selectedPeriodId)
+    {
+        // Hanya tampilkan pengguna yang sudah terverifikasi email
+        $query = User::with(['studyProgram', 'userRoles.role'])
+            ->whereNotNull('email_verified_at');
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -48,6 +98,7 @@ class AdminUserController extends Controller
             });
         }
 
+        $roleFilter = $request->query('role_id');
         if ($roleFilter) {
             if ($roleFilter === 'visitor') {
                 $query->whereDoesntHave('userRoles', function ($q) use ($selectedPeriodId) {
@@ -64,32 +115,50 @@ class AdminUserController extends Controller
             }
         }
 
+        $prodiFilter = $request->query('study_program_id');
         if ($prodiFilter !== null && $prodiFilter !== '') {
             $query->where('study_program_id', $prodiFilter);
         }
 
+        $statusFilter = $request->query('is_active');
         if ($statusFilter !== null && $statusFilter !== '') {
             $query->where('is_active', (bool) $statusFilter);
         }
 
-        $users = $query->orderBy('name')->get();
+        return $query->orderBy('name')->get();
+    }
 
-        $allRoles = Role::orderBy('id')->get();
-        $studyPrograms = StudyProgram::orderBy('id')->get();
+    private function getFilteredVisitorUsers(Request $request, ?string $search)
+    {
+        // Daftar pendaftar visitor untuk Tab Visitor (wajib sudah verifikasi email)
+        $query = User::query()
+            ->whereNotNull('email_verified_at')
+            ->where(function ($q) {
+                $q->whereHas('roles', fn ($r) => $r->where('name', 'Visitor'))
+                  ->orWhere('id', 'like', 'V%')
+                  ->orWhereNotNull('pic_or_instansi');
+            });
 
-        return view('admin.users.index', compact(
-            'users',
-            'allPeriods',
-            'selectedPeriod',
-            'selectedPeriodId',
-            'activePeriodId',
-            'allRoles',
-            'studyPrograms',
-            'search',
-            'roleFilter',
-            'prodiFilter',
-            'statusFilter'
-        ));
+        $status = $request->input('status');
+        if (in_array($status, ['pending', 'active', 'rejected'], true)) {
+            $query->where('status', $status);
+        }
+
+        if ($search !== null && trim($search) !== '') {
+            $term = trim($search);
+            $query->where(function ($q) use ($term) {
+                $q->where('id', 'like', "%{$term}%")
+                  ->orWhere('name', 'like', "%{$term}%")
+                  ->orWhere('email', 'like', "%{$term}%")
+                  ->orWhere('phone', 'like', "%{$term}%")
+                  ->orWhere('pic_or_instansi', 'like', "%{$term}%");
+            });
+        }
+
+        return $query
+            ->orderByRaw("CASE WHEN status = 'pending' THEN 0 WHEN status = 'active' THEN 1 ELSE 2 END")
+            ->orderByDesc('created_at')
+            ->get();
     }
 
     public function store(StoreAdminUserRequest $request): RedirectResponse

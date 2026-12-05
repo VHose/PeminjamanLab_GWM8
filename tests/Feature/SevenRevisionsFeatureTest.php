@@ -12,7 +12,6 @@ use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Services\ScheduleSessionGenerator;
 use Carbon\Carbon;
 use Database\Seeders\InitialDataSeeder;
 use Database\Seeders\ScheduleSeeder;
@@ -70,11 +69,12 @@ class SevenRevisionsFeatureTest extends TestCase
         ])->assertRedirect(route('home'));
     }
 
-    public function test_lecturer_can_toggle_and_move_own_schedule_only(): void
+    public function test_lecturer_is_view_only_and_staff_can_toggle_and_move_schedule(): void
     {
         $this->seed(InitialDataSeeder::class);
         $period = Period::where('is_active', true)->firstOrFail();
         $dosenRole = Role::where('name', 'Dosen')->firstOrFail();
+        $stafRole = Role::where('name', 'Staf_Lab')->firstOrFail();
 
         $mewati = User::create([
             'id' => '720140',
@@ -86,15 +86,15 @@ class SevenRevisionsFeatureTest extends TestCase
         ]);
         UserRole::create(['user_id' => $mewati->id, 'role_id' => $dosenRole->id, 'period_id' => $period->id]);
 
-        $rossevine = User::create([
-            'id' => '720319',
+        $stafLab = User::create([
+            'id' => 'STF901',
             'study_program_id' => '72',
-            'name' => 'Rossevine Artha Nathasya, S.Kom., M.T.',
-            'email' => '720319@maranatha.ac.id',
-            'password' => Hash::make('720319720319'),
+            'name' => 'Staf Lab GWM',
+            'email' => 'staf901@maranatha.ac.id',
+            'password' => Hash::make('STF901STF901'),
             'is_active' => true,
         ]);
-        UserRole::create(['user_id' => $rossevine->id, 'role_id' => $dosenRole->id, 'period_id' => $period->id]);
+        UserRole::create(['user_id' => $stafLab->id, 'role_id' => $stafRole->id, 'period_id' => $period->id]);
 
         $course = Course::create([
             'id' => 'IN220',
@@ -115,22 +115,24 @@ class SevenRevisionsFeatureTest extends TestCase
             'end_time' => '11:10:00',
         ]);
 
-        $schedRossevine = Schedule::create([
-            'period_id' => $period->id,
-            'course_id' => $course->id,
-            'class_code' => 'A1',
-            'type' => ScheduleType::PRACTICUM,
-            'day_of_week' => 2,
-            'user_id' => $rossevine->id,
-            'room_id' => 'ADV1',
-            'start_time' => '13:00:00',
-            'end_time' => '15:00:00',
-        ]);
+        $period->generateScheduleSessions();
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($period);
-
-        // Mewati bisa on/off jadwalnya sendiri
+        // Dosen TIDAK BISA mengubah jadwalnya sendiri (view-only -> 403)
         $this->actingAs($mewati)
+            ->post(route('admin.schedule-sessions.toggle', [$schedMewati->id, 1]), ['note' => 'Konferensi'])
+            ->assertForbidden();
+
+        $this->actingAs($mewati)
+            ->patch(route('admin.schedule-sessions.update', [$schedMewati->id, 2]), [
+                'session_date' => '2026-09-24',
+                'room_id' => 'MMD',
+                'start_time' => '10:00',
+                'end_time' => '12:00',
+            ])
+            ->assertForbidden();
+
+        // Staf Lab bisa on/off dan memindahkan ruangan & jam jadwal
+        $this->actingAs($stafLab)
             ->post(route('admin.schedule-sessions.toggle', [$schedMewati->id, 1]), ['note' => 'Konferensi'])
             ->assertRedirect()
             ->assertSessionHas('success');
@@ -138,14 +140,13 @@ class SevenRevisionsFeatureTest extends TestCase
         $sessMewati = ScheduleSession::where('schedule_id', $schedMewati->id)->where('week_no', 1)->firstOrFail();
         $this->assertFalse($sessMewati->is_active);
 
-        // Mewati bisa memindahkan ruangan & jam jadwalnya sendiri
-        $this->actingAs($mewati)
+        $this->actingAs($stafLab)
             ->patch(route('admin.schedule-sessions.update', [$schedMewati->id, 2]), [
                 'session_date' => '2026-09-24', // Kamis
                 'room_id' => 'MMD',
                 'start_time' => '10:00',
                 'end_time' => '12:00',
-                'note' => 'Kuliah pengganti oleh dosen',
+                'note' => 'Kuliah pengganti lewat staf lab',
             ])
             ->assertRedirect()
             ->assertSessionHas('success');
@@ -153,15 +154,6 @@ class SevenRevisionsFeatureTest extends TestCase
         $sessMewati2 = ScheduleSession::where('schedule_id', $schedMewati->id)->where('week_no', 2)->firstOrFail();
         $this->assertSame('MMD', $sessMewati2->room_id);
         $this->assertSame('2026-09-24', $sessMewati2->session_date->toDateString());
-
-        // Mewati TIDAK BISA mengubah jadwal milik Rossevine
-        $this->actingAs($mewati)
-            ->post(route('admin.schedule-sessions.toggle', [$schedRossevine->id, 1]))
-            ->assertForbidden();
-
-        $this->actingAs($mewati)
-            ->patch(route('admin.schedule-sessions.update', [$schedRossevine->id, 1]), ['room_id' => 'PROG1'])
-            ->assertForbidden();
     }
 
     public function test_schedule_columns_show_capacities_and_drag_respects_h_plus_2_and_multi_room(): void
@@ -240,6 +232,7 @@ class SevenRevisionsFeatureTest extends TestCase
         $this->seed(InitialDataSeeder::class);
         $period = Period::where('is_active', true)->firstOrFail();
         $dosenRole = Role::where('name', 'Dosen')->firstOrFail();
+        $stafRole = Role::where('name', 'Staf_Lab')->firstOrFail();
 
         $sulaeman = User::create([
             'id' => '710096',
@@ -250,6 +243,16 @@ class SevenRevisionsFeatureTest extends TestCase
             'is_active' => true,
         ]);
         UserRole::create(['user_id' => $sulaeman->id, 'role_id' => $dosenRole->id, 'period_id' => $period->id]);
+
+        $stafLab = User::create([
+            'id' => 'STF902',
+            'study_program_id' => '72',
+            'name' => 'Staf Lab Pengelola',
+            'email' => 'staf902@maranatha.ac.id',
+            'password' => Hash::make('STF902STF902'),
+            'is_active' => true,
+        ]);
+        UserRole::create(['user_id' => $stafLab->id, 'role_id' => $stafRole->id, 'period_id' => $period->id]);
 
         $courseMain = Course::create([
             'id' => 'IN253',
@@ -288,10 +291,10 @@ class SevenRevisionsFeatureTest extends TestCase
             'end_time' => '11:30:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($period);
+        $period->generateScheduleSessions();
 
-        // 1. Dosen menonaktifkan pertemuan ke-10 (AJAX JSON) -> KEDUA sesi gabungan ikut nonaktif
-        $offResp = $this->actingAs($sulaeman)->postJson(
+        // 1. Staf Lab menonaktifkan pertemuan ke-10 (AJAX JSON) -> KEDUA sesi gabungan ikut nonaktif
+        $offResp = $this->actingAs($stafLab)->postJson(
             route('admin.schedule-sessions.toggle', [$schedMain->id, 10]),
             ['is_active' => false]
         );
@@ -304,8 +307,8 @@ class SevenRevisionsFeatureTest extends TestCase
             ScheduleSession::where('schedule_id', $schedGabung->id)->where('week_no', 10)->firstOrFail()->is_active
         );
 
-        // 2. Dosen mengaktifkan kembali pertemuan ke-10 (baik via ID utama maupun ID gabung) -> BERHASIL tanpa bentrok semu!
-        $onResp = $this->actingAs($sulaeman)->postJson(
+        // 2. Staf Lab mengaktifkan kembali pertemuan ke-10 (baik via ID utama maupun ID gabung) -> BERHASIL tanpa bentrok semu!
+        $onResp = $this->actingAs($stafLab)->postJson(
             route('admin.schedule-sessions.toggle', [$schedGabung->id, 10]),
             ['is_active' => true]
         );
@@ -318,8 +321,8 @@ class SevenRevisionsFeatureTest extends TestCase
             ScheduleSession::where('schedule_id', $schedGabung->id)->where('week_no', 10)->firstOrFail()->is_active
         );
 
-        // 3. Dosen memindahkan ruangan pertemuan ke-10 -> KEDUA sesi gabungan ikut pindah tanpa bentrok semu
-        $this->actingAs($sulaeman)->patch(
+        // 3. Staf Lab memindahkan ruangan pertemuan ke-10 -> KEDUA sesi gabungan ikut pindah tanpa bentrok semu
+        $this->actingAs($stafLab)->patch(
             route('admin.schedule-sessions.update', [$schedMain->id, 10]),
             ['room_id' => 'MMD', 'note' => 'Pindah bersama kelas gabungan']
         )->assertRedirect()->assertSessionHas('success');

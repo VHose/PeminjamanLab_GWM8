@@ -4,25 +4,65 @@ namespace App\Imports;
 
 use App\Models\Course;
 use App\Models\Period;
-use App\Models\Room;
+use App\Models\Role;
 use App\Models\Schedule;
 use App\Models\StudyProgram;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Models\Role;
-use App\Services\PeriodWeekCalendar;
-use App\Services\ScheduleSessionGenerator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
 
 class ScheduleImport implements ToCollection
 {
+    private const ROOM_MAPPING = [
+        'lab adv 1' => 'ADV1',
+        'lab adv 2' => 'ADV2',
+        'lab adv 3' => 'ADV3',
+        'lab adv 4' => 'ADV4',
+        'lab adv1' => 'ADV1',
+        'lab adv2' => 'ADV2',
+        'lab adv3' => 'ADV3',
+        'lab adv4' => 'ADV4',
+        'lab prog 1' => 'PROG1',
+        'lab prog 2' => 'PROG2',
+        'lab prog1' => 'PROG1',
+        'lab prog2' => 'PROG2',
+        'lab database' => 'DB',
+        'lab db' => 'DB',
+        'lab enterprise 1' => 'ENT1',
+        'lab enterprise 2' => 'ENT2',
+        'lab ent 1' => 'ENT1',
+        'lab ent 2' => 'ENT2',
+        'lab ent1' => 'ENT1',
+        'lab ent2' => 'ENT2',
+        'lab multimedia' => 'MMD',
+        'lab mmd' => 'MMD',
+        'lab networking' => 'Network',
+        'lab network' => 'Network',
+        'lab intelligence 1' => 'INT1',
+        'lab intelligence 2' => 'INT2',
+        'lab int 1' => 'INT1',
+        'lab int 2' => 'INT2',
+        'lab int1' => 'INT1',
+        'lab int2' => 'INT2',
+    ];
+
+    private const DAY_MAPPING = [
+        'senin' => 1,
+        'selasa' => 2,
+        'rabu' => 3,
+        'kamis' => 4,
+        'jumat' => 5,
+        "jum'at" => 5,
+        'sabtu' => 6,
+    ];
+
     protected Period $period;
     protected int $importedCount = 0;
     protected int $skippedCount = 0;
+    protected array $skippedInactiveCourses = [];
 
     public function __construct(Period $period)
     {
@@ -35,203 +75,102 @@ class ScheduleImport implements ToCollection
         $dosenRoleId = Role::where('name', 'Dosen')->value('id');
         $validProdiIds = StudyProgram::pluck('id')->all();
 
-        $roomMapping = [
-            'lab adv 1' => 'ADV1',
-            'lab adv 2' => 'ADV2',
-            'lab adv 3' => 'ADV3',
-            'lab adv 4' => 'ADV4',
-            'lab adv1' => 'ADV1',
-            'lab adv2' => 'ADV2',
-            'lab adv3' => 'ADV3',
-            'lab adv4' => 'ADV4',
-            'lab prog 1' => 'PROG1',
-            'lab prog 2' => 'PROG2',
-            'lab prog1' => 'PROG1',
-            'lab prog2' => 'PROG2',
-            'lab database' => 'DB',
-            'lab db' => 'DB',
-            'lab enterprise 1' => 'ENT1',
-            'lab enterprise 2' => 'ENT2',
-            'lab ent 1' => 'ENT1',
-            'lab ent 2' => 'ENT2',
-            'lab ent1' => 'ENT1',
-            'lab ent2' => 'ENT2',
-            'lab multimedia' => 'MMD',
-            'lab mmd' => 'MMD',
-            'lab networking' => 'Network',
-            'lab network' => 'Network',
-            'lab intelligence 1' => 'INT1',
-            'lab intelligence 2' => 'INT2',
-            'lab int 1' => 'INT1',
-            'lab int 2' => 'INT2',
-            'lab int1' => 'INT1',
-            'lab int2' => 'INT2',
-        ];
-
-        $dayMapping = [
-            'senin' => 1,
-            'selasa' => 2,
-            'rabu' => 3,
-            'kamis' => 4,
-            'jumat' => 5,
-            'jum\'at' => 5,
-            'sabtu' => 6,
-        ];
-
-        DB::transaction(function () use ($rows, $now, $dosenRoleId, $validProdiIds, $roomMapping, $dayMapping) {
+        DB::transaction(function () use ($rows, $now, $dosenRoleId, $validProdiIds) {
             $headerMap = [];
+            $seenTypesByCourse = [];
+            $existingCourses = Course::all()->keyBy('id');
 
-            foreach ($rows as $index => $row) {
-                $firstCell = strtolower(trim((string) ($row[0] ?? '')));
-                $secondCell = strtolower(trim((string) ($row[1] ?? '')));
-
-                if (str_contains($firstCell, 'semester') || str_contains($secondCell, 'kode')) {
-                    $headerMap = [];
-                    foreach ($row as $colIdx => $colName) {
-                        $c = strtolower(trim((string) $colName));
-                        $headerMap[$c] = $colIdx;
-                    }
+            foreach ($rows as $row) {
+                $detectedHeaders = $this->detectHeaderRow($row);
+                if ($detectedHeaders !== null) {
+                    $headerMap = $detectedHeaders;
                     continue;
                 }
 
-                $getVal = function ($keys, $defaultIndex = null) use ($row, $headerMap) {
-                    foreach ((array) $keys as $k) {
-                        $lowerK = strtolower($k);
-                        if (isset($headerMap[$lowerK]) && isset($row[$headerMap[$lowerK]])) {
-                            $val = $row[$headerMap[$lowerK]];
-                            return is_string($val) ? trim($val) : $val;
-                        }
-                    }
-                    if ($defaultIndex !== null && isset($row[$defaultIndex])) {
-                        $val = $row[$defaultIndex];
-                        return is_string($val) ? trim($val) : $val;
-                    }
-                    return null;
-                };
-
-                $kodeMk = $getVal(['kode', 'kode mk', 'kode_mk'], 1);
-                $namaMk = $getVal(['nama indonesia', 'mata kuliah', 'nama'], 2);
-                $sksRaw = $getVal(['sks buku', 'sks_buku', 'sks real', 'sks_real', 'sks'], null);
-                $nik = $getVal(['nik', 'dosen_id'], 3);
-                $dosenNama = $getVal(['dosen', 'nama dosen'], 4);
-                $kodeKelas = $getVal(['kodekelas', 'kode kelas', 'kelas'], 5) ?: 'A';
-                $hariText = $getVal(['hari text', 'hari'], 6);
-                $jamAwal = $getVal(['jamawal', 'jam awal'], 7);
-                $jamAkhir = $getVal(['jamakhir', 'jam akhir'], 8);
-                $ruangText = $getVal(['ruang', 'ruangan'], 9);
+                $kodeMk = $this->readRowValue($row, $headerMap, ['kode', 'kode mk', 'kode_mk'], 1);
+                $namaMk = $this->readRowValue($row, $headerMap, ['nama indonesia', 'mata kuliah', 'nama'], 2);
+                $sksRaw = $this->readRowValue($row, $headerMap, ['sks buku', 'sks_buku', 'sks real', 'sks_real', 'sks'], null);
+                $nik = $this->readRowValue($row, $headerMap, ['nik', 'dosen_id'], 3);
+                $dosenNama = $this->readRowValue($row, $headerMap, ['dosen', 'nama dosen'], 4);
+                $kodeKelas = $this->readRowValue($row, $headerMap, ['kodekelas', 'kode kelas', 'kelas'], 5) ?: 'A';
+                $hariText = $this->readRowValue($row, $headerMap, ['hari text', 'hari'], 6);
+                $jamAwal = $this->readRowValue($row, $headerMap, ['jamawal', 'jam awal'], 7);
+                $jamAkhir = $this->readRowValue($row, $headerMap, ['jamakhir', 'jam akhir'], 8);
+                $ruangText = $this->readRowValue($row, $headerMap, ['ruang', 'ruangan'], 9);
 
                 if (! $kodeMk || ! $ruangText || ! $hariText || ! $jamAwal || ! $jamAkhir) {
                     $this->skippedCount++;
                     continue;
                 }
 
+                // Lewati mata kuliah yang sengaja dinonaktifkan tanpa menghapus riwayat periode sebelumnya
+                $cleanKodeMk = trim((string) $kodeMk);
+                $existingCourse = $existingCourses->get($cleanKodeMk);
+                if ($existingCourse && ! $existingCourse->is_active) {
+                    $this->skippedCount++;
+                    $this->skippedInactiveCourses[$cleanKodeMk] = true;
+                    continue;
+                }
+
                 $cleanRuang = strtolower(trim((string) $ruangText));
-                if (! isset($roomMapping[$cleanRuang])) {
+                if (! isset(self::ROOM_MAPPING[$cleanRuang])) {
                     $this->skippedCount++;
                     continue;
                 }
-                $roomId = $roomMapping[$cleanRuang];
+                $roomId = self::ROOM_MAPPING[$cleanRuang];
 
                 $cleanHari = strtolower(trim((string) $hariText));
-                $dayOfWeek = $dayMapping[$cleanHari] ?? null;
+                $dayOfWeek = self::DAY_MAPPING[$cleanHari] ?? null;
                 if (! $dayOfWeek) {
                     $this->skippedCount++;
                     continue;
                 }
 
-                $formatTime = function ($timeStr) {
-                    $timeStr = str_replace('.', ':', trim((string) $timeStr));
-                    if (is_numeric($timeStr) && str_contains((string) $timeStr, '.')) {
-                        $parts = explode('.', (string) $timeStr);
-                        return sprintf('%02d:%02d:00', (int) $parts[0], (int) str_pad($parts[1] ?? '0', 2, '0'));
-                    }
-                    if (preg_match('/^(\d{1,2}):(\d{1,2})$/', $timeStr, $m)) {
-                        return sprintf('%02d:%02d:00', (int) $m[1], (int) str_pad($m[2], 2, '0'));
-                    }
-                    if (preg_match('/^(\d{1,2}):(\d{1,2}):(\d{1,2})$/', $timeStr, $m)) {
-                        return sprintf('%02d:%02d:00', (int) $m[1], (int) $m[2]);
-                    }
-                    return null;
-                };
-
-                $startTime = $formatTime($jamAwal);
-                $endTime = $formatTime($jamAkhir);
+                $startTime = $this->normalizeTime($jamAwal);
+                $endTime = $this->normalizeTime($jamAkhir);
                 if (! $startTime || ! $endTime) {
                     $this->skippedCount++;
                     continue;
                 }
 
-                $type = (stripos((string) $namaMk, 'praktikum') !== false) ? 1 : 0;
+                $mainTitleForType = preg_replace('/\(Gabung\b.*$/iu', '', (string) $namaMk);
+                $type = stripos((string) $mainTitleForType, 'praktikum') !== false ? 1 : 0;
 
                 if ($sksRaw !== null && $sksRaw !== '') {
                     $sks = trim((string) $sksRaw);
+                } elseif ($type === 1) {
+                    $sks = '1';
                 } else {
-                    $sks = ($type === 1) ? '1' : '2';
+                    $sks = '2';
                 }
 
-                $userId = $nik ? trim((string) $nik) : null;
-                if (! $userId || strtolower($userId) === 'team teaching' || strlen($userId) > 10) {
-                    $userId = 'DOSEN_TEAM';
-                }
+                $userId = $this->syncLecturer($nik, $dosenNama, $validProdiIds, $dosenRoleId, $now);
 
-                if ($userId !== 'DOSEN_TEAM') {
-                    $prefixProdi = substr($userId, 0, 2);
-                    $prodiId = in_array($prefixProdi, $validProdiIds, true) ? $prefixProdi : '00';
-                    User::updateOrInsert(
-                        ['id' => $userId],
-                        [
-                            'study_program_id' => $prodiId,
-                            'name' => $dosenNama ?: "Dosen {$userId}",
-                            'email' => "{$userId}@maranatha.ac.id",
-                            'password' => Hash::make($userId . $userId),
-                            'is_active' => true,
-                            'status' => 'active',
-                            'email_verified_at' => $now,
-                            'updated_at' => $now,
-                            'created_at' => $now,
-                        ]
-                    );
-
-                    if ($dosenRoleId) {
-                        UserRole::updateOrInsert([
-                            'user_id' => $userId,
-                            'role_id' => $dosenRoleId,
-                            'period_id' => $this->period->id,
-                        ], []);
-                    }
-                } else {
-                    User::updateOrInsert(
-                        ['id' => 'DOSEN_TEAM'],
-                        [
-                            'study_program_id' => '00',
-                            'name' => $dosenNama ?: 'Team Teaching',
-                            'email' => 'teamteaching@maranatha.ac.id',
-                            'password' => Hash::make('DOSEN_TEAMDOSEN_TEAM'),
-                            'is_active' => true,
-                            'status' => 'active',
-                            'email_verified_at' => $now,
-                            'updated_at' => $now,
-                            'created_at' => $now,
-                        ]
-                    );
-                }
-
-                $cleanKodeMk = trim((string) $kodeMk);
                 $courseProdi = '72';
                 if (str_starts_with($cleanKodeMk, 'SIB') || str_ends_with($cleanKodeMk, '73')) {
                     $courseProdi = '73';
                 }
 
+                $seenTypesByCourse[$cleanKodeMk][$type] = true;
+                $masterCourseName = $this->resolveMasterCourseName(
+                    (string) ($namaMk ?: $cleanKodeMk),
+                    count($seenTypesByCourse[$cleanKodeMk]) > 1
+                );
+
                 Course::updateOrInsert(
                     ['id' => $cleanKodeMk],
                     [
                         'study_program_id' => $courseProdi,
-                        'name' => $namaMk ?: $cleanKodeMk,
+                        'name' => $masterCourseName,
                         'is_active' => true,
                         'updated_at' => $now,
                         'created_at' => $now,
                     ]
                 );
+
+                if (! $existingCourse) {
+                    $existingCourses->put($cleanKodeMk, Course::find($cleanKodeMk));
+                }
 
                 Schedule::updateOrInsert(
                     [
@@ -255,8 +194,7 @@ class ScheduleImport implements ToCollection
                 $this->importedCount++;
             }
 
-            $generator = new ScheduleSessionGenerator(new PeriodWeekCalendar());
-            $generator->generateForPeriod($this->period);
+            $this->period->generateScheduleSessions();
         });
     }
 
@@ -268,5 +206,134 @@ class ScheduleImport implements ToCollection
     public function getSkippedCount(): int
     {
         return $this->skippedCount;
+    }
+
+    public function getSkippedInactiveCourses(): array
+    {
+        return array_keys($this->skippedInactiveCourses);
+    }
+
+    private function detectHeaderRow(Collection $row): ?array
+    {
+        $firstCell = strtolower(trim((string) ($row[0] ?? '')));
+        $secondCell = strtolower(trim((string) ($row[1] ?? '')));
+
+        if (! str_contains($firstCell, 'semester') && ! str_contains($secondCell, 'kode')) {
+            return null;
+        }
+
+        $headerMap = [];
+        foreach ($row as $colIdx => $colName) {
+            $headerMap[strtolower(trim((string) $colName))] = $colIdx;
+        }
+
+        return $headerMap;
+    }
+
+    private function readRowValue(Collection $row, array $headerMap, array $keys, ?int $defaultIndex): mixed
+    {
+        foreach ($keys as $key) {
+            $lowerKey = strtolower($key);
+            if (isset($headerMap[$lowerKey]) && isset($row[$headerMap[$lowerKey]])) {
+                $val = $row[$headerMap[$lowerKey]];
+                return is_string($val) ? trim($val) : $val;
+            }
+        }
+
+        if ($defaultIndex !== null && isset($row[$defaultIndex])) {
+            $val = $row[$defaultIndex];
+            return is_string($val) ? trim($val) : $val;
+        }
+
+        return null;
+    }
+
+    private function normalizeTime(mixed $timeStr): ?string
+    {
+        $clean = str_replace('.', ':', trim((string) $timeStr));
+
+        if (preg_match('/^(\d{1,2})$/', $clean, $m)) {
+            return sprintf('%02d:00:00', (int) $m[1]);
+        }
+
+        if (preg_match('/^(\d{1,2}):(\d{1,2})$/', $clean, $m)) {
+            return sprintf('%02d:%02d:00', (int) $m[1], (int) str_pad($m[2], 2, '0'));
+        }
+
+        if (preg_match('/^(\d{1,2}):(\d{1,2}):(\d{1,2})$/', $clean, $m)) {
+            return sprintf('%02d:%02d:00', (int) $m[1], (int) $m[2]);
+        }
+
+        return null;
+    }
+
+    private function syncLecturer(mixed $nik, mixed $dosenNama, array $validProdiIds, ?int $dosenRoleId, $now): string
+    {
+        $userId = $nik ? trim((string) $nik) : null;
+
+        if (! $userId || strtolower($userId) === 'team teaching' || strlen($userId) > 10) {
+            User::updateOrInsert(
+                ['id' => 'DOSEN_TEAM'],
+                [
+                    'study_program_id' => '00',
+                    'name' => $dosenNama ?: 'Team Teaching',
+                    'email' => 'teamteaching@maranatha.ac.id',
+                    'password' => Hash::make('DOSEN_TEAMDOSEN_TEAM'),
+                    'is_active' => true,
+                    'status' => 'active',
+                    'email_verified_at' => $now,
+                    'updated_at' => $now,
+                    'created_at' => $now,
+                ]
+            );
+
+            return 'DOSEN_TEAM';
+        }
+
+        $prefixProdi = substr($userId, 0, 2);
+        $prodiId = in_array($prefixProdi, $validProdiIds, true) ? $prefixProdi : '00';
+
+        User::updateOrInsert(
+            ['id' => $userId],
+            [
+                'study_program_id' => $prodiId,
+                'name' => $dosenNama ?: "Dosen {$userId}",
+                'email' => "{$userId}@maranatha.ac.id",
+                'password' => Hash::make($userId . $userId),
+                'is_active' => true,
+                'status' => 'active',
+                'email_verified_at' => $now,
+                'updated_at' => $now,
+                'created_at' => $now,
+            ]
+        );
+
+        if ($dosenRoleId) {
+            UserRole::updateOrInsert([
+                'user_id' => $userId,
+                'role_id' => $dosenRoleId,
+                'period_id' => $this->period->id,
+            ], []);
+        }
+
+        return $userId;
+    }
+
+    private function resolveMasterCourseName(string $rawTitle, bool $hasBothTypes): string
+    {
+        $title = trim($rawTitle);
+        if (! $hasBothTypes) {
+            return $title;
+        }
+
+        // Jika MK memiliki Teori sekaligus Praktikum, simpan nama dasar bersih agar tidak saling menimpa
+        if (preg_match('/^(.*?)\s*(\(Gabung\b.*\))$/iu', $title, $m)) {
+            $cleanMain = trim((string) preg_replace('/\s*\((Teori|Praktikum)\)/iu', '', $m[1]));
+            $cleaned = trim("{$cleanMain} {$m[2]}");
+        } else {
+            $cleaned = trim((string) preg_replace('/\s*\((Teori|Praktikum)\)/iu', '', $title));
+        }
+
+        return $cleaned !== '' ? $cleaned : $title;
     }
 }

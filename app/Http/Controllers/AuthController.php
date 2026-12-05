@@ -9,7 +9,6 @@ use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
@@ -30,6 +29,17 @@ class AuthController extends Controller
             'password' => ['required'],
         ]);
 
+        $candidate = User::where('email', $credentials['email'])->first();
+        $wasExpiredUnverified = $candidate !== null && $candidate->isExpiredUnverifiedVisitor();
+
+        User::purgeExpiredUnverifiedVisitors();
+
+        if ($wasExpiredUnverified && ! User::where('email', $credentials['email'])->exists()) {
+            return back()->withErrors([
+                'email' => 'Masa verifikasi email (24 jam) telah berakhir sehingga pendaftaran akun dibatalkan otomatis. Silakan daftar ulang.',
+            ])->onlyInput('email');
+        }
+
         if (! Auth::attempt($credentials, $request->boolean('remember'))) {
             return back()->withErrors(['email' => 'Email atau kata sandi tidak tepat.'])->onlyInput('email');
         }
@@ -46,6 +56,8 @@ class AuthController extends Controller
 
     public function registerStore(Request $request): RedirectResponse
     {
+        User::purgeExpiredUnverifiedVisitors();
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'pic_or_instansi' => ['nullable', 'string', 'max:100'],
@@ -63,12 +75,15 @@ class AuthController extends Controller
 
         $visitorRole = Role::query()->firstOrCreate(['name' => 'Visitor']);
 
-        $visitorId = User::generateVisitorId();
+        $instansi = trim((string) ($data['pic_or_instansi'] ?? ''));
+        if ($instansi === '') {
+            $instansi = 'Umum / Eksternal';
+        }
 
         $user = User::create([
-            'id' => $visitorId,
+            'id' => User::generateVisitorId(),
             'name' => $data['name'],
-            'pic_or_instansi' => !empty($data['pic_or_instansi']) ? $data['pic_or_instansi'] : 'Umum / Eksternal',
+            'pic_or_instansi' => $instansi,
             'email' => $data['email'],
             'phone' => $data['phone'] ?? null,
             'password' => Hash::make($data['password']),
@@ -112,9 +127,11 @@ class AuthController extends Controller
 
         $status = Password::sendResetLink($request->only('email'));
 
-        return $status === Password::RESET_LINK_SENT
-            ? back()->with('status', __($status))
-            : back()->withErrors(['email' => __($status)]);
+        if ($status === Password::RESET_LINK_SENT) {
+            return back()->with('status', __($status));
+        }
+
+        return back()->withErrors(['email' => __($status)]);
     }
 
     public function showResetPassword(Request $request, string $token): View
@@ -140,8 +157,10 @@ class AuthController extends Controller
             }
         );
 
-        return $status === Password::PASSWORD_RESET
-            ? redirect()->route('login')->with('status', __($status))
-            : back()->withErrors(['email' => [__($status)]]);
+        if ($status === Password::PASSWORD_RESET) {
+            return redirect()->route('login')->with('status', __($status));
+        }
+
+        return back()->withErrors(['email' => [__($status)]]);
     }
 }

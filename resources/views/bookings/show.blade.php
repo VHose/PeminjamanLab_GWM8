@@ -2,13 +2,18 @@
 
 @section('content')
 <div class="row justify-content-center">
-    <div class="col-lg-9">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="col-lg-10">
+        <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
             <div>
-                <h1 class="h3 fw-bold mb-1">Detail Peminjaman Ruangan #{{ $booking->id }}</h1>
+                <h1 class="h3 fw-bold mb-1">Detail Peminjaman Ruangan</h1>
                 <p class="text-secondary mb-0">Diajukan pada {{ $booking->created_at->format('d F Y, H:i') }}</p>
             </div>
-            <a class="btn btn-outline-secondary" href="{{ route('bookings.index') }}">Kembali ke Daftar</a>
+            <div class="d-flex gap-2">
+                @if($canApproveKaprodi || $canApproveKalab)
+                    <a class="btn btn-outline-primary" href="{{ route('approvals.index') }}">Kembali ke Persetujuan</a>
+                @endif
+                <a class="btn btn-outline-secondary" href="{{ route('bookings.index') }}">Kembali ke Daftar</a>
+            </div>
         </div>
 
         @if($booking->type === \App\Constants\BookingType::RESCHEDULE && $booking->parent)
@@ -100,13 +105,31 @@
         </div>
 
         <div class="card shadow-sm border-0 mb-4">
-            <div class="card-header bg-white py-3">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <h2 class="h5 fw-bold mb-0">Daftar Ruangan & Status Persetujuan per Ruangan</h2>
+                @if($canApproveKaprodi)
+                    <span class="badge text-bg-warning">Mode Persetujuan Kaprodi (Checklist Ruangan)</span>
+                @elseif($canApproveKalab)
+                    <span class="badge text-bg-primary">Mode Persetujuan Kepala Lab (Checklist Ruangan)</span>
+                @endif
             </div>
+
+            @if($canApproveKaprodi || $canApproveKalab)
+                <form method="post" action="{{ $canApproveKaprodi ? route('approvals.decideKaprodi', $booking) : route('approvals.decideKalab', $booking) }}" id="approvalChecklistForm">
+                    @csrf
+                    <input type="hidden" name="checklist_mode" value="1">
+                    <input type="hidden" name="status" id="approvalChecklistStatusInput" value="approved">
+            @endif
+
             <div class="card-body p-0">
-                <table class="table table-bordered mb-0">
+                <table class="table table-bordered align-middle mb-0">
                     <thead class="table-light">
                         <tr>
+                            @if($canApproveKaprodi || $canApproveKalab)
+                                <th class="text-center" style="width: 48px;">
+                                    <input type="checkbox" class="form-check-input" id="checkAllRooms" checked title="Pilih semua ruangan yang tersedia">
+                                </th>
+                            @endif
                             <th>Ruangan</th>
                             <th>Tanggal</th>
                             <th>Waktu Mulai</th>
@@ -116,15 +139,35 @@
                     </thead>
                     <tbody>
                         @foreach($booking->details as $dt)
+                            @php
+                                $dKey = $dt->getRouteKey();
+                                $meta = $detailMeta[$dKey] ?? ['lock' => null, 'is_available' => true, 'queue_position' => 1, 'can_approve' => true];
+                                $dStatusVal = $dt->status instanceof \App\Enums\BookingDetailStatus ? $dt->status->value : (int) $dt->status;
+                                $isPendingDetail = $dStatusVal === \App\Enums\BookingDetailStatus::PENDING->value;
+                                $isLocked = $meta['lock'] !== null;
+                                $isAvail = (bool) $meta['is_available'];
+                                $canCheckThis = $isPendingDetail && ! $isLocked && $isAvail;
+                            @endphp
                             <tr>
-                                <td class="fw-bold">{{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '-') }}</td>
-                                <td>{{ $dt->start_datetime->format('l, d F Y') }}</td>
+                                @if($canApproveKaprodi || $canApproveKalab)
+                                    <td class="text-center">
+                                        @if($isPendingDetail)
+                                            <input class="form-check-input room-approve-checkbox" type="checkbox" name="approved_details[]" value="{{ $dKey }}" {{ $canCheckThis ? 'checked' : 'disabled' }}>
+                                        @else
+                                            <span class="text-muted">-</span>
+                                        @endif
+                                    </td>
+                                @endif
+                                <td class="fw-bold">
+                                    {{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '-') }}
+                                    @if($isPendingDetail && ($meta['queue_position'] ?? 1) > 1)
+                                        <span class="badge text-bg-warning text-dark ms-1">Antrean #{{ $meta['queue_position'] }}</span>
+                                    @endif
+                                </td>
+                                <td>{{ $dt->start_datetime->translatedFormat('l, d F Y') }}</td>
                                 <td>{{ $dt->start_datetime->format('H:i') }}</td>
                                 <td>{{ $dt->end_datetime->format('H:i') }}</td>
                                 <td>
-                                    @php
-                                        $dStatusVal = $dt->status instanceof \App\Enums\BookingDetailStatus ? $dt->status->value : (int) $dt->status;
-                                    @endphp
                                     @if($dStatusVal === 1)
                                         <span class="badge bg-success">Disetujui</span>
                                     @elseif($dStatusVal === 2)
@@ -134,28 +177,62 @@
                                     @else
                                         <span class="badge bg-warning text-dark">Menunggu</span>
                                     @endif
+
+                                    @if($isPendingDetail && $isLocked)
+                                        <div class="small text-danger mt-1">
+                                            Terkunci oleh antrean sebelumnya ({{ $meta['lock']['blocking_requester'] }}) hingga {{ $meta['lock']['locked_until']->format('d/m/Y H:i') }} WIB.
+                                        </div>
+                                    @elseif($isPendingDetail && ! $isAvail)
+                                        <div class="small text-danger mt-1">
+                                            Bentrok dengan jadwal kuliah atau peminjaman lain yang sudah disetujui.
+                                        </div>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
             </div>
+
+            @if($canApproveKaprodi || $canApproveKalab)
+                    <div class="card-footer bg-light p-3">
+                        <div class="mb-3">
+                            <label for="approvalNotesInput" class="form-label fw-semibold small mb-1">Catatan / Alasan Penolakan (Wajib diisi bila ada ruangan yang tidak dicentang / ditolak)</label>
+                            <textarea name="notes" id="approvalNotesInput" rows="2" maxlength="150" class="form-control form-control-sm @error('notes') is-invalid @enderror" placeholder="Tuliskan catatan keputusan atau alasan penolakan...">{{ old('notes') }}</textarea>
+                            @error('notes')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+                        <div class="d-flex justify-content-end gap-2 flex-wrap">
+                            <button type="button" class="btn btn-outline-danger" id="btnRejectAllChecklist">Tolak Semua</button>
+                            <button type="submit" class="btn btn-success fw-semibold" id="btnSubmitChecklist">
+                                {{ $canApproveKaprodi ? 'Simpan Keputusan Kaprodi (Teruskan ke Kalab)' : 'Simpan Keputusan Kepala Lab' }}
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            @endif
         </div>
 
         @php
             $firstSlot = $booking->details->sortBy('start_datetime')->first();
             $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
             $isOwner = (string) $booking->user_id === (string) auth()->id();
+            $isOwnerInternal = auth()->user()->isInternal();
             $hasNotStarted = $firstSlot ? now()->lt(\Carbon\Carbon::parse($firstSlot->start_datetime)) : true;
-            $isHMinus2OrMore = $firstSlot ? now()->lte(\Carbon\Carbon::parse($firstSlot->start_datetime)->subDays(2)) : true;
+            $meetsDeadline = $firstSlot
+                ? ($isOwnerInternal
+                    ? \Carbon\Carbon::parse($firstSlot->start_datetime)->gt(now())
+                    : $firstSlot->booking_date->copy()->startOfDay()->gte(now()->startOfDay()->addDays(2)))
+                : true;
 
-            $canCancel = $isOwner 
+            $canCancel = $isOwner
                 && in_array($statusVal, [0, 1, 2])
-                && ($statusVal === 2 ? $isHMinus2OrMore : $hasNotStarted);
+                && ($statusVal === 2 ? $meetsDeadline : $hasNotStarted);
 
             $canChange = $isOwner
                 && $statusVal === 2
-                && $isHMinus2OrMore;
+                && $meetsDeadline;
         @endphp
 
         @if($canCancel || $canChange)
@@ -176,3 +253,75 @@
     </div>
 </div>
 @endsection
+
+@if($canApproveKaprodi || $canApproveKalab)
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const form = document.getElementById('approvalChecklistForm');
+    if (!form) return;
+
+    const checkAll = document.getElementById('checkAllRooms');
+    const boxes = Array.from(form.querySelectorAll('.room-approve-checkbox:not(:disabled)'));
+    const notesInput = document.getElementById('approvalNotesInput');
+    const statusInput = document.getElementById('approvalChecklistStatusInput');
+    const btnRejectAll = document.getElementById('btnRejectAllChecklist');
+
+    function syncCheckAllState() {
+        if (!checkAll) return;
+        if (boxes.length === 0) {
+            checkAll.checked = false;
+            checkAll.disabled = true;
+            return;
+        }
+        checkAll.checked = boxes.every(cb => cb.checked);
+    }
+
+    if (checkAll) {
+        checkAll.addEventListener('change', function () {
+            boxes.forEach(cb => { cb.checked = this.checked; });
+        });
+    }
+
+    boxes.forEach(cb => cb.addEventListener('change', syncCheckAllState));
+    syncCheckAllState();
+
+    if (btnRejectAll) {
+        btnRejectAll.addEventListener('click', function () {
+            boxes.forEach(cb => { cb.checked = false; });
+            syncCheckAllState();
+            statusInput.value = 'rejected';
+            if (!notesInput.value.trim()) {
+                notesInput.focus();
+                if (typeof window.showAppToast === 'function') {
+                    window.showAppToast('Silakan isi alasan penolakan terlebih dahulu sebelum menolak semua ruangan.', 'warning');
+                }
+                return;
+            }
+            form.requestSubmit ? form.requestSubmit() : form.submit();
+        });
+    }
+
+    form.addEventListener('submit', function (e) {
+        const allBoxes = Array.from(form.querySelectorAll('.room-approve-checkbox'));
+        const checkedCount = allBoxes.filter(cb => cb.checked && !cb.disabled).length;
+        const rejectedCount = allBoxes.length - checkedCount;
+
+        if (checkedCount === 0) {
+            statusInput.value = 'rejected';
+        } else {
+            statusInput.value = 'approved';
+        }
+
+        if (rejectedCount > 0 && !notesInput.value.trim()) {
+            e.preventDefault();
+            notesInput.focus();
+            if (typeof window.showAppToast === 'function') {
+                window.showAppToast('Alasan penolakan wajib diisi karena ada ruangan yang ditolak / tidak dicentang.', 'danger');
+            }
+        }
+    });
+});
+</script>
+@endpush
+@endif

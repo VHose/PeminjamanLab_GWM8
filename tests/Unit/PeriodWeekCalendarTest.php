@@ -3,20 +3,12 @@
 namespace Tests\Unit;
 
 use App\Enums\WeekType;
-use App\Services\PeriodWeekCalendar;
+use App\Models\Period;
 use Carbon\Carbon;
 use PHPUnit\Framework\TestCase;
 
 class PeriodWeekCalendarTest extends TestCase
 {
-    private PeriodWeekCalendar $service;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->service = new PeriodWeekCalendar();
-    }
-
     public function test_ganjil_2026_2027_calculation(): void
     {
         $startDate = '2026-09-14';
@@ -44,7 +36,7 @@ class PeriodWeekCalendarTest extends TestCase
             ],
         ];
 
-        $calendar = $this->service->buildCalendar(
+        $calendar = Period::buildWeekCalendar(
             $startDate,
             $endDate,
             $utsStart,
@@ -117,23 +109,23 @@ class PeriodWeekCalendarTest extends TestCase
     public function test_start_date_must_be_monday(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->service->buildCalendar('2026-09-15', '2027-01-29'); // Selasa
+        Period::buildWeekCalendar('2026-09-15', '2027-01-29'); // Selasa
     }
 
     public function test_find_default_week(): void
     {
-        $calendar = $this->service->buildCalendar('2026-09-14', '2027-01-29');
+        $calendar = Period::buildWeekCalendar('2026-09-14', '2027-01-29');
 
         // Tanggal di dalam minggu 1
-        $w1 = $this->service->findDefaultWeek($calendar, Carbon::parse('2026-09-16'));
+        $w1 = Period::findDefaultWeek($calendar, Carbon::parse('2026-09-16'));
         $this->assertSame('2026-09-14', $w1['start_date']);
 
         // Tanggal sebelum periode dimulai -> minggu kuliah terdekat (Minggu 1)
-        $before = $this->service->findDefaultWeek($calendar, Carbon::parse('2026-08-01'));
+        $before = Period::findDefaultWeek($calendar, Carbon::parse('2026-08-01'));
         $this->assertSame('2026-09-14', $before['start_date']);
 
         // Tanggal setelah periode selesai -> minggu kuliah terdekat (Minggu terakhir)
-        $after = $this->service->findDefaultWeek($calendar, Carbon::parse('2027-03-01'));
+        $after = Period::findDefaultWeek($calendar, Carbon::parse('2027-03-01'));
         $this->assertSame(WeekType::KULIAH, $after['type']);
     }
 }

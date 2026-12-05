@@ -59,9 +59,9 @@ class UnifiedUserManagementTest extends TestCase
         $this->actingAs($this->kalab)->get(route('admin.users.index'))->assertOk();
     }
 
-    public function test_newly_registered_user_appears_immediately_in_unified_management(): void
+    public function test_newly_registered_user_is_hidden_until_verified_and_purged_after_24_hours(): void
     {
-        // Register a new visitor
+        // Register a new visitor (belum verifikasi email)
         $this->post('/register', [
             'name' => 'Mahasiswa Baru',
             'email' => 'maba@maranatha.ac.id',
@@ -73,15 +73,42 @@ class UnifiedUserManagementTest extends TestCase
         $newVisitor = User::where('email', 'maba@maranatha.ac.id')->first();
         $this->assertNotNull($newVisitor);
 
-        // Check in admin.users.index as Admin
-        $resp = $this->actingAs($this->admin)->get(route('admin.users.index'));
-        $resp->assertOk();
-        $resp->assertSee('Mahasiswa Baru');
-        $resp->assertSee($newVisitor->id);
+        // Sebelum email diverifikasi, TIDAK boleh tampil di daftar Pengguna maupun Tab Visitor
+        $this->actingAs($this->admin)->get(route('admin.users.index'))
+            ->assertOk()
+            ->assertDontSee('Mahasiswa Baru');
+        $this->actingAs($this->kalab)->get(route('admin.users.index', ['tab' => 'visitors']))
+            ->assertOk()
+            ->assertDontSee('Mahasiswa Baru');
 
-        // Check in admin.users.index as Kalab
-        $respKalab = $this->actingAs($this->kalab)->get(route('admin.users.index'));
-        $respKalab->assertOk();
-        $respKalab->assertSee('Mahasiswa Baru');
+        // Setelah email terverifikasi (< 24 jam), barulah muncul di Tab Visitor & Kelola Pengguna
+        $newVisitor->forceFill(['email_verified_at' => now()])->save();
+
+        $this->actingAs($this->admin)->get(route('admin.users.index', ['tab' => 'visitors']))
+            ->assertOk()
+            ->assertSee('Mahasiswa Baru');
+
+        $this->actingAs($this->kalab)->get(route('admin.users.index', ['tab' => 'visitors']))
+            ->assertOk()
+            ->assertSee('Mahasiswa Baru');
+
+        // Akun unverified lain yang sudah melewati 24 jam otomatis terhapus saat halaman dibuka
+        $expiredVisitor = User::create([
+            'id' => 'V000999',
+            'name' => 'Visitor Kedaluwarsa',
+            'email' => 'expired@maranatha.ac.id',
+            'password' => bcrypt('password123'),
+            'status' => 'pending',
+            'is_active' => false,
+            'email_verified_at' => null,
+        ]);
+        \Illuminate\Support\Facades\DB::table('user')
+            ->where('id', $expiredVisitor->id)
+            ->update(['created_at' => now()->subHours(25)]);
+
+        $this->actingAs($this->admin)->get(route('admin.users.index', ['tab' => 'visitors']))
+            ->assertOk()
+            ->assertDontSee('Visitor Kedaluwarsa');
+        $this->assertDatabaseMissing('user', ['id' => 'V000999']);
     }
 }

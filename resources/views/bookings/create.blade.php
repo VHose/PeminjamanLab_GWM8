@@ -54,15 +54,22 @@
                         <label class="form-label fw-semibold" for="attachments">
                             Unggah Surat Izin / Poster Acara / Dokumen Kegiatan
                         </label>
-                        <input class="form-control" type="file" name="attachments[]" id="attachments" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx">
+                        <input class="form-control @error('attachment') is-invalid @enderror @error('attachments') is-invalid @enderror @error('attachments.*') is-invalid @enderror" type="file" name="attachment" id="attachments" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx">
                         <div id="fileListPreview" class="mt-2"></div>
                         <div class="form-text mt-2">
                             <strong>Sifatnya opsional</strong> (tidak wajib diisi). Apabila kegiatan membutuhkan berkas persyaratan (seperti surat permohonan/pengantar izin dekanat/himpunan atau poster seminar/lomba), Anda dapat mengunggahnya di sini.<br>
-                            <span class="text-secondary">Format yang diperbolehkan: <strong>PDF, JPG, JPEG, PNG, DOC, DOCX</strong>. Maksimal <strong>5 MB</strong> per berkas (dapat memilih lebih dari 1 berkas sekaligus).</span>
+                            <span class="text-secondary">Format yang diperbolehkan: <strong>PDF, JPG, JPEG, PNG, DOC, DOCX</strong>. Maksimal <strong>1 berkas</strong> dengan ukuran maksimal <strong>2 MB</strong>.</span>
                         </div>
                     </div>
                 </div>
             </div>
+
+            @php
+                $isInternalUser = auth()->user()->isInternal();
+                $minDateObj = $isInternalUser ? now()->startOfDay() : now()->startOfDay()->addDays(2);
+                $minDateStr = $minDateObj->toDateString();
+                $minDateLabel = $minDateObj->translatedFormat('l, d F Y');
+            @endphp
 
             <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
@@ -113,8 +120,15 @@
                                     </div>
                                     <div class="col-md-4">
                                         <label class="form-label fw-semibold">Hari & Tanggal (Senin - Sabtu) <span class="text-danger">*</span></label>
-                                        <input class="form-control date-input" type="date" name="slots[{{ $idx }}][date]" value="{{ $selDate }}" min="{{ now()->addDays(2)->toDateString() }}" required>
-                                        <div class="form-text small text-muted"><i class="bi bi-info-circle me-1"></i>Paling cepat <strong>{{ now()->addDays(2)->translatedFormat('l, d F Y') }}</strong> (minimal H+2).</div>
+                                        <input class="form-control date-input" type="date" name="slots[{{ $idx }}][date]" value="{{ $selDate }}" min="{{ $minDateStr }}" required>
+                                        <div class="form-text small text-muted">
+                                            <i class="bi bi-info-circle me-1"></i>
+                                            @if($isInternalUser)
+                                                Internal: dapat mengajukan mulai hari ini (Senin - Sabtu).
+                                            @else
+                                                Paling cepat <strong>{{ $minDateLabel }}</strong> (minimal H-2).
+                                            @endif
+                                        </div>
                                     </div>
                                     <div class="col-md-2">
                                         <label class="form-label fw-semibold">Jam Mulai <span class="text-danger">*</span></label>
@@ -175,6 +189,11 @@
 <script>
 let hasConflict = false;
 let slotCount = 1;
+const isInternalUser = @json($isInternalUser);
+const minDateStr = @json($minDateStr);
+const minDateLabel = @json($minDateLabel);
+const todayStr = @json(now()->toDateString());
+const currentTimeStr = @json(now()->format('H:i'));
 
 function updateSlotTitles() {
     const items = document.querySelectorAll('.slot-item');
@@ -226,11 +245,12 @@ async function loadAvailability(slotItem) {
         return;
     }
 
-    // Cek minimal 2 hari dari sekarang (H+2)
-    const minDateStr = "{{ now()->addDays(2)->toDateString() }}";
+    // Cek batas minimal tanggal (H-2 kalender untuk Visitor; hari ini untuk Internal)
     if (dateVal < minDateStr) {
         alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal 2 hari dari sekarang (H+2). Paling cepat tanggal <strong>{{ now()->addDays(2)->translatedFormat("l, d F Y") }}</strong>.';
+        alertBox.innerHTML = isInternalUser
+            ? '<i class="bi bi-exclamation-triangle-fill me-1"></i> Tanggal peminjaman tidak boleh di masa lalu.'
+            : `<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal H-2. Paling cepat tanggal <strong>${minDateLabel}</strong>.`;
         alertBox.style.display = 'block';
         startSelect.disabled = true;
         endSelect.disabled = true;
@@ -273,10 +293,6 @@ function updatePreviews() {
 
     const collectedSlots = [];
 
-    const minDateStr = "{{ now()->addDays(2)->toDateString() }}";
-    const minDateTimeStr = "{{ now()->addDays(2)->format('Y-m-d H:i') }}";
-    const minTimeOnlyStr = "{{ now()->addDays(2)->format('H:i') }}";
-
     items.forEach((item, index) => {
         const roomSelect = item.querySelector('.room-select');
         const dateInput = item.querySelector('.date-input');
@@ -306,12 +322,15 @@ function updatePreviews() {
             let isPendingQueue = false;
             let pendingMsg = '';
 
-            // 0. Cek Minimal 2 hari dari sekarang (H+2) beserta jam
-            if (dateVal < minDateStr || `${dateVal} ${startTime}` < minDateTimeStr) {
+            // 0. Cek Batas Tanggal Minimal (H-2 kalender untuk Visitor; tidak boleh masa lalu / jam lewat untuk Internal)
+            if (dateVal < minDateStr) {
                 isBentrok = true;
-                conflictMsg = dateVal < minDateStr
-                    ? 'Waktu mulai peminjaman minimal 2 hari dari sekarang (H+2). Paling cepat adalah {{ now()->addDays(2)->translatedFormat("d/m/Y") }}.'
-                    : `Waktu mulai pada tanggal tersebut minimal pukul ${minTimeOnlyStr} (minimal 2 hari / 48 jam dari sekarang).`;
+                conflictMsg = isInternalUser
+                    ? 'Tanggal peminjaman tidak boleh di masa lalu.'
+                    : `Waktu peminjaman minimal H-2. Paling cepat adalah ${minDateLabel}.`;
+            } else if (isInternalUser && dateVal === todayStr && endTime <= currentTimeStr) {
+                isBentrok = true;
+                conflictMsg = 'Waktu selesai peminjaman pada hari ini sudah terlewat.';
             }
 
             // 1. Validasi jam selesai harus lebih besar dari jam mulai
@@ -442,14 +461,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 previewBox.innerHTML = '';
                 return;
             }
-            let html = '<div class="alert alert-secondary py-2 px-3 mb-0 small"><strong>Berkas yang dipilih (' + this.files.length + '):</strong><ul class="mb-0 ps-3 mt-1">';
-            for (let i = 0; i < this.files.length; i++) {
-                const f = this.files[i];
-                const sizeMb = (f.size / (1024 * 1024)).toFixed(2);
-                html += `<li>${f.name} <span class="text-muted">(${sizeMb} MB)</span></li>`;
+            const f = this.files[0];
+            const sizeMb = (f.size / (1024 * 1024)).toFixed(2);
+            if (f.size > 2 * 1024 * 1024) {
+                previewBox.innerHTML = `<div class="alert alert-danger py-2 px-3 mb-0 small">Ukuran berkas <strong>${f.name}</strong> (${sizeMb} MB) melebihi batas maksimal <strong>2 MB</strong>.</div>`;
+                this.value = '';
+                return;
             }
-            html += '</ul></div>';
-            previewBox.innerHTML = html;
+            previewBox.innerHTML = `<div class="alert alert-secondary py-2 px-3 mb-0 small"><strong>Berkas dipilih:</strong> ${f.name} <span class="text-muted">(${sizeMb} MB)</span></div>`;
         });
     }
 

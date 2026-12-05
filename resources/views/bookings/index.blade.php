@@ -83,15 +83,14 @@
         </div>
     </div>
     <div class="card-body p-3">
-        <table class="table table-hover align-middle text-nowrap mb-0" id="bookingsTable">
+        <table class="table table-hover align-middle mb-0" id="bookingsTable">
                 <thead class="table-light">
                     <tr>
-                        <th class="text-start" style="width: 70px;">ID</th>
                         <th class="text-start">Peminjam</th>
                         <th class="text-start">Tujuan Kegiatan</th>
                         <th class="text-start">Ruangan & Jadwal</th>
                         <th class="text-start">Status</th>
-                        <th class="text-start" style="width: 160px;">Aksi</th>
+                        <th class="text-start" style="width: 140px;">Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -106,37 +105,49 @@
                             $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
                             $isOwner = (string) $booking->user_id === $currentUserId;
                             $hasNotStarted = $firstSlot ? $nowTs->lt(\Carbon\Carbon::parse($firstSlot->start_datetime)) : true;
-                            $isHMinus2OrMore = $firstSlot ? $nowTs->lte(\Carbon\Carbon::parse($firstSlot->start_datetime)->subDays(2)) : true;
+                            $meetsDeadline = $firstSlot
+                                ? ($isInternalUser
+                                    ? \Carbon\Carbon::parse($firstSlot->start_datetime)->gt($nowTs)
+                                    : $firstSlot->booking_date->copy()->startOfDay()->gte($nowTs->copy()->startOfDay()->addDays(2)))
+                                : true;
 
-                            $canCancel = $isOwner 
+                            $canCancel = $isOwner
                                 && in_array($statusVal, [0, 1, 2])
-                                && ($statusVal === 2 ? $isHMinus2OrMore : $hasNotStarted);
+                                && ($statusVal === 2 ? $meetsDeadline : $hasNotStarted);
 
                             $canChange = $isOwner
                                 && $statusVal === 2
-                                && $isHMinus2OrMore;
+                                && $meetsDeadline;
 
                             $rowDates = $booking->details->map(fn($d) => $d->booking_date->toDateString())->unique()->join(',');
                             $rowRooms = $booking->details->pluck('room_id')->unique()->join(',');
+                            $attCount = (int) ($booking->attachments_count ?? $booking->attachments?->count() ?? 0);
                         @endphp
                         <tr data-dates="{{ $rowDates }}" data-rooms="{{ $rowRooms }}" data-status="{{ $statusVal }}">
-                            <td class="fw-semibold text-start" data-order="{{ (int) $booking->id }}">#{{ $booking->id }}</td>
                             <td class="text-start">
                                 <div class="fw-bold">{{ $booking->pic_name ?? $booking->requester_name }}</div>
                                 @if($isInternalUser && $booking->user)
-                                    <div class="small text-muted">{{ $booking->user->email }}</div>
+                                    <div class="small text-muted text-break">{{ $booking->user->email }}</div>
                                 @endif
                             </td>
-                            <td class="text-start">{{ Str::limit($booking->purpose, 40) }}</td>
-                            <td class="text-start">
-                                @foreach($booking->details as $dt)
-                                    <div class="{{ !$loop->last ? 'mb-2' : '' }}">
-                                        <div class="fw-bold">{{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '') }}</div>
-                                        <div class="small text-muted">{{ $dt->start_datetime->format('d/m/Y') }}, {{ $dt->start_datetime->format('H:i') }} - {{ $dt->end_datetime->format('H:i') }}</div>
-                                    </div>
-                                @endforeach
+                            <td class="text-start" style="max-width: 240px;">
+                                <div class="text-truncate" style="max-width: 230px;" title="{{ $booking->purpose }}">{{ Str::limit($booking->purpose, 50) }}</div>
+                                @if($attCount > 0)
+                                    <span class="badge text-bg-light border text-secondary mt-1">{{ $attCount }} Lampiran</span>
+                                @endif
                             </td>
                             <td class="text-start">
+                                @foreach($booking->details->take(2) as $dt)
+                                    <div class="{{ !$loop->last ? 'mb-1' : '' }}">
+                                        <span class="fw-semibold">{{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '') }}</span>
+                                        <span class="small text-muted text-nowrap">({{ $dt->start_datetime->format('d/m/Y') }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</span>
+                                    </div>
+                                @endforeach
+                                @if($booking->details->count() > 2)
+                                    <span class="badge text-bg-light border text-secondary mt-1">+{{ $booking->details->count() - 2 }} ruangan lainnya</span>
+                                @endif
+                            </td>
+                            <td class="text-start text-nowrap">
                                 @if($statusVal === 2)
                                     <span class="badge text-bg-success">Disetujui</span>
                                 @elseif($statusVal === 0)
@@ -149,7 +160,7 @@
                                     <span class="badge text-bg-secondary">Dibatalkan</span>
                                 @endif
                             </td>
-                            <td class="text-start">
+                            <td class="text-start text-nowrap">
                                 <div class="d-inline-flex gap-1 align-items-center">
                                     <a class="btn btn-sm btn-outline-primary" href="{{ route('bookings.show', $booking) }}">Detail</a>
                                     @if($canChange)
@@ -221,10 +232,9 @@ $(document).ready(function() {
     });
 
     const table = $('#bookingsTable').DataTable({
-        order: [[0, 'desc']],
+        order: [],
         columnDefs: [
-            { type: 'num', targets: [0] },
-            { orderable: false, targets: [2, 3, 4, 5] }
+            { orderable: false, targets: [1, 2, 3, 4] }
         ]
     });
 

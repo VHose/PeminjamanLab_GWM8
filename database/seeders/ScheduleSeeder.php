@@ -3,8 +3,6 @@
 namespace Database\Seeders;
 
 use App\Models\Period;
-use App\Services\PeriodWeekCalendar;
-use App\Services\ScheduleSessionGenerator;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -69,10 +67,8 @@ class ScheduleSeeder extends Seeder
                 DB::table('schedule')->insertOrIgnore($chunk);
             }
 
-            // Generate sesi pertemuan menggunakan ScheduleSessionGenerator & PeriodWeekCalendar murni
             $period = Period::findOrFail($periodId);
-            $generator = new ScheduleSessionGenerator(new PeriodWeekCalendar());
-            $generator->generateForPeriod($period);
+            $period->generateScheduleSessions();
         });
     }
 }

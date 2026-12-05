@@ -15,36 +15,17 @@ class VisitorApprovalController extends Controller
 {
     public function index(Request $request): View
     {
-        $query = User::query()->where(function ($q) {
-            $q->whereHas('roles', fn ($r) => $r->where('name', 'Visitor'))
-              ->orWhere('id', 'like', 'V%')
-              ->orWhereNotNull('pic_or_instansi');
-        });
+        $request->merge(['tab' => 'visitors']);
 
-        if ($request->filled('status') && in_array($request->input('status'), ['pending', 'active', 'rejected'])) {
-            $query->where('status', $request->input('status'));
-        }
-
-        if ($request->filled('search')) {
-            $search = trim($request->input('search'));
-            $query->where(function ($q) use ($search) {
-                $q->where('id', 'like', "%{$search}%")
-                  ->orWhere('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('phone', 'like', "%{$search}%")
-                  ->orWhere('pic_or_instansi', 'like', "%{$search}%");
-            });
-        }
-
-        $users = $query->orderByRaw("CASE WHEN status = 'pending' THEN 0 WHEN status = 'active' THEN 1 ELSE 2 END")
-            ->orderByDesc('created_at')
-            ->get();
-
-        return view('admin.visitor_approvals.index', compact('users'));
+        return (new AdminUserController())->index($request);
     }
 
     public function approve(Request $request, User $user): RedirectResponse
     {
+        if (! $user->hasVerifiedEmail()) {
+            return back()->with('error', 'Akun visitor belum memverifikasi email sehingga belum dapat disetujui.');
+        }
+
         $user->update([
             'status' => 'active',
             'is_active' => true,
@@ -55,13 +36,13 @@ class VisitorApprovalController extends Controller
             'approve_visitor',
             'user',
             $user->id,
-            "Pengelola (" . auth()->user()->name . ") menyetujui akun visitor {$user->name} ({$user->id}).",
+            'Pengelola (' . auth()->user()->name . ") menyetujui akun visitor {$user->name} ({$user->id}).",
             $request->ip()
         );
 
         try {
             $user->notify(new VisitorAccountApprovedNotification($user));
-            $this->dispatchQueueWork();
+            User::scheduleQueueWorker();
         } catch (\Throwable $e) {
             Log::warning('Gagal mengirim email persetujuan visitor: ' . $e->getMessage());
         }
@@ -82,27 +63,27 @@ class VisitorApprovalController extends Controller
             'is_active' => false,
         ]);
 
+        $logMessage = 'Pengelola (' . auth()->user()->name . ") menolak akun visitor {$user->name} ({$user->id}).";
+        if ($reason) {
+            $logMessage .= " Alasan: {$reason}";
+        }
+
         ActivityLog::record(
             auth()->id(),
             'reject_visitor',
             'user',
             $user->id,
-            "Pengelola (" . auth()->user()->name . ") menolak akun visitor {$user->name} ({$user->id})." . ($reason ? " Alasan: {$reason}" : ''),
+            $logMessage,
             $request->ip()
         );
 
         try {
             $user->notify(new VisitorAccountRejectedNotification($user, $reason));
-            $this->dispatchQueueWork();
+            User::scheduleQueueWorker();
         } catch (\Throwable $e) {
             Log::warning('Gagal mengirim email penolakan visitor: ' . $e->getMessage());
         }
 
         return back()->with('success', "Akun visitor {$user->name} ({$user->id}) berhasil ditolak.");
-    }
-
-    private function dispatchQueueWork(): void
-    {
-        \App\Services\NotificationService::scheduleQueueWorker();
     }
 }

@@ -571,7 +571,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             // Route => [Admin, Kalab, Kaprodi, Staf, Dosen, Visitor]
             route('admin.periods.index')           => [200, 403, 403, 403, 403, 403],
             route('master.index', 'courses')       => [200, 403, 403, 403, 403, 403],
-            route('admin.users.index')             => [200, 200, 403, 403, 403, 403],
+            route('admin.users.index')             => [200, 200, 403, 200, 403, 403],
             route('admin.schedules.import')        => [200, 200, 403, 403, 403, 403],
             route('sections.index')                => [200, 200, 200, 200, 403, 403],
             route('approvals.index')               => [403, 200, 200, 403, 403, 403],
@@ -851,24 +851,26 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertDontSee('Gedung Widya Maranatha (GWM) Lantai 8')
             ->assertDontSee('>Filter</button>', false);
 
-        // 2. Persetujuan Peminjaman: ada filter periode/ruangan/status sisi klien, tanpa form search atas
+        // 2. Persetujuan Peminjaman: ada filter periode & ruangan sisi klien, tanpa kolom Status Booking & filter status
         $approvalsPage = $this->actingAs($this->kalab)->get(route('approvals.index'));
         $approvalsPage->assertOk()
             ->assertSee('id="approvalPeriodFilter"', false)
             ->assertSee('id="approvalRoomFilter"', false)
-            ->assertSee('id="approvalStatusFilter"', false)
+            ->assertDontSee('id="approvalStatusFilter"', false)
             ->assertDontSee('id="approvalSearchInput"', false);
 
-        // 3. Persetujuan Akun Visitor: tanpa 4 kartu ringkasan atas, infoFiltered kosong
+        // 3. Persetujuan Akun Visitor (Tab Terpadu): tanpa 4 kartu ringkasan atas, infoFiltered kosong, tanpa kolom ID
         $visitorPage = $this->actingAs($this->kalab)->get(route('admin.visitor-approvals.index'));
         $visitorPage->assertOk()
             ->assertDontSee('Semua Visitor')
             ->assertSee('infoFiltered: ""', false)
-            ->assertSee('searchable: false, targets: [2, 3, 4, 5, 6, 7]', false);
+            ->assertSee('searchable: false, targets: [1, 2, 3, 4, 5]', false);
 
-        // 4. Kelola Pengguna: tanpa kalimat petunjuk centang peran di modal
+        // 4. Kelola Pengguna: tanpa kalimat petunjuk centang peran di modal, memiliki Tab Pengguna & Tab Visitor
         $usersPage = $this->actingAs($this->admin)->get(route('admin.users.index'));
         $usersPage->assertOk()
+            ->assertSee('Tab Pengguna')
+            ->assertSee('Tab Visitor')
             ->assertDontSee('Centang peran yang dimiliki pengguna ini untuk periode')
             ->assertSee('targets: [3, 4, 5, 6]', false);
 
@@ -1006,7 +1008,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             ],
         ])->assertSessionHasErrors('slots');
 
-        // 2. Positif A: 2 Ruangan pada tanggal & jam mulai yang SAMA dipisah menjadi 2 # booking tersendiri
+        // 2. Positif A: 2 Ruangan pada tanggal & jam mulai yang SAMA digabung menjadi 1 transaksi Booking dengan 2 BookingDetail
         $doc = UploadedFile::fake()->create('surat-lomba.pdf', 150, 'application/pdf');
         $respSameTime = $this->actingAs($this->visitor)->post(route('bookings.store'), [
             'pic_name' => 'Panitia Lomba Serentak',
@@ -1016,25 +1018,22 @@ class ComprehensiveSeniorQaTest extends TestCase
                 ['room_id' => 'ADV1', 'date' => $validDate, 'start' => '07:00', 'end' => '11:00'],
                 ['room_id' => 'PROG1', 'date' => $validDate, 'start' => '07:00', 'end' => '11:00'],
             ],
-            'attachments' => [$doc],
+            'attachment' => $doc,
         ]);
 
-        $respSameTime->assertRedirect(route('bookings.index'));
         $createdSameTime = Booking::where('purpose', 'Lomba Pemrograman Serentak 2 Lab')->orderBy('id')->get();
-        $this->assertCount(2, $createdSameTime);
-        $this->assertCount(1, $createdSameTime[0]->details);
-        $this->assertCount(1, $createdSameTime[1]->details);
-        $this->assertSame('ADV1', $createdSameTime[0]->details->first()->room_id);
-        $this->assertSame('PROG1', $createdSameTime[1]->details->first()->room_id);
+        $this->assertCount(1, $createdSameTime);
+        $singleSameTime = $createdSameTime->first();
+        $respSameTime->assertRedirect(route('bookings.show', $singleSameTime));
+        $this->assertCount(2, $singleSameTime->details);
+        $this->assertEqualsCanonicalizing(['ADV1', 'PROG1'], $singleSameTime->details->pluck('room_id')->all());
 
-        foreach ($createdSameTime as $bk) {
-            $att = $bk->attachments->firstOrFail();
-            $this->actingAs($this->visitor)
-                ->get(route('bookings.attachments.show', [$bk, $att]))
-                ->assertOk();
-        }
+        $att = $singleSameTime->attachments->firstOrFail();
+        $this->actingAs($this->visitor)
+            ->get(route('bookings.attachments.show', [$singleSameTime, $att]))
+            ->assertOk();
 
-        // 3. Positif B: 2 Ruangan pada tanggal & jam BERBEDA dalam 1 form juga selalu dipisah menjadi 2 # booking tersendiri
+        // 3. Positif B: 2 Ruangan pada tanggal & jam BERBEDA dalam 1 form juga disimpan sebagai 1 transaksi Booking
         $respDiffTime = $this->actingAs($this->visitor)->post(route('bookings.store'), [
             'pic_name' => 'Panitia Rangkaian Acara',
             'pic_phone' => '081234567890',
@@ -1045,34 +1044,37 @@ class ComprehensiveSeniorQaTest extends TestCase
             ],
         ]);
 
-        $respDiffTime->assertRedirect(route('bookings.index'));
         $createdDiffTime = Booking::where('purpose', 'Rangkaian Kegiatan 2 Hari Berbeda')->orderBy('id')->get();
-        $this->assertCount(2, $createdDiffTime);
-        $this->assertCount(1, $createdDiffTime[0]->details);
-        $this->assertCount(1, $createdDiffTime[1]->details);
-        $this->assertSame('ADV1', $createdDiffTime[0]->details->first()->room_id);
-        $this->assertSame('PROG1', $createdDiffTime[1]->details->first()->room_id);
+        $this->assertCount(1, $createdDiffTime);
+        $singleDiffTime = $createdDiffTime->first();
+        $respDiffTime->assertRedirect(route('bookings.show', $singleDiffTime));
+        $this->assertCount(2, $singleDiffTime->details);
+        $this->assertEqualsCanonicalizing(['ADV1', 'PROG1'], $singleDiffTime->details->pluck('room_id')->all());
     }
 
-    public function test_booking_and_approval_tables_use_numeric_data_order_on_hash_id_column(): void
+    public function test_booking_and_approval_tables_omit_id_and_approval_status_columns(): void
     {
         $b1 = Booking::create([
             'user_id' => $this->visitor->id,
-            'pic_name' => 'Pemohon ID Numerik',
+            'pic_name' => 'Pemohon Tanpa Kolom ID',
             'pic_phone' => '081234567890',
-            'purpose' => 'Tes Urutan Numerik ID',
+            'purpose' => 'Tes UI Ringkas Tanpa Kolom ID',
             'status' => BookingStatus::PENDING_KAPRODI,
         ]);
 
         $bookingsResp = $this->actingAs($this->admin)->get(route('bookings.index'));
         $bookingsResp->assertOk()
-            ->assertSee('data-order="' . $b1->id . '">#' . $b1->id . '</td>', false)
-            ->assertSee("type: 'num', targets: [0]", false);
+            ->assertSee('Pemohon Tanpa Kolom ID')
+            ->assertDontSee('>#' . $b1->id . '<', false)
+            ->assertDontSee('<th class="text-start" style="width: 70px;">ID</th>', false);
 
         $approvalsResp = $this->actingAs($this->kaprodi)->get(route('approvals.index'));
         $approvalsResp->assertOk()
-            ->assertSee('data-order="' . $b1->id . '">#' . $b1->id . '</td>', false)
-            ->assertSee("type: 'num', targets: [0]", false);
+            ->assertSee('Pemohon Tanpa Kolom ID')
+            ->assertDontSee('>#' . $b1->id . '<', false)
+            ->assertDontSee('<th class="text-start">ID</th>', false)
+            ->assertDontSee('<th class="text-start">Status Booking</th>', false)
+            ->assertSee('Detail & Proses', false);
     }
 
     public function test_approved_booking_on_schedule_grid_shows_only_requester_and_time_without_purpose(): void
@@ -1117,5 +1119,78 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertDontSee('v.h.(')
             ->assertSee('08:00 - 10:00')
             ->assertDontSee('Tujuan Rahasia Tidak Tampil Di Grid');
+    }
+
+    public function test_schedule_import_and_grid_distinguish_teori_vs_praktikum_labels_accurately(): void
+    {
+        $csvContent = implode("\n", [
+            'SEMESTER,KODE MK,MATA KULIAH,NIK,DOSEN,KODE KELAS,HARI,JAM AWAL,JAM AKHIR,RUANG',
+            '1,IN299,Dasar Pemrograman Lanjut (Teori),720140,"Prof. Dr. Ir. Mewati Ayub, M.T.",A,Senin,07.00,08.40,Lab ADV 1',
+            '1,IN299,Dasar Pemrograman Lanjut (Praktikum),720140,"Prof. Dr. Ir. Mewati Ayub, M.T.",A,Selasa,09.30,11.30,Lab ADV 1',
+            '1,IN231,Teknologi Multimedia,720247,"Erico Darmawan Handoyo, S.Kom., M.T.",A,Senin,13.00,14.40,Lab Prog 1',
+        ]);
+
+        $csvFile = UploadedFile::fake()->createWithContent('jadwal_import_uji.csv', $csvContent);
+
+        $this->actingAs($this->admin)->post(route('admin.schedules.import.store'), [
+            'period_id' => $this->period->id,
+            'file' => $csvFile,
+        ])->assertRedirect(route('admin.schedules.import'))
+          ->assertSessionHas('success');
+
+        // Master course IN299 menyimpan nama bersih tanpa tertimpa '(Praktikum)'
+        $this->assertSame('Dasar Pemrograman Lanjut', Course::findOrFail('IN299')->name);
+        $this->assertSame('Teknologi Multimedia', Course::findOrFail('IN231')->name);
+
+        // Senin (day=1): harus tampil 'Dasar Pemrograman Lanjut (Teori)' & 'Teknologi Multimedia', BUKAN '(Praktikum)'
+        $mondayResp = $this->actingAs($this->admin)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 1,
+            'day' => 1,
+        ]));
+        $mondayResp->assertOk()
+            ->assertSee('Dasar Pemrograman Lanjut (Teori)')
+            ->assertDontSee('Dasar Pemrograman Lanjut (Praktikum)')
+            ->assertSee('Teknologi Multimedia')
+            ->assertDontSee('Teknologi Multimedia (Teori)');
+
+        // Selasa (day=2): harus tampil 'Dasar Pemrograman Lanjut (Praktikum)'
+        $tuesdayResp = $this->actingAs($this->admin)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 1,
+            'day' => 2,
+        ]));
+        $tuesdayResp->assertOk()
+            ->assertSee('Dasar Pemrograman Lanjut (Praktikum)');
+
+        // Kasus data lama di DB yang sudah terlanjur menyimpan '(Praktikum)' pada course.name untuk jadwal type=0 (Teori)
+        $legacyCourse = Course::create([
+            'id' => 'IN063',
+            'study_program_id' => '72',
+            'name' => 'Grafika Komputer (Praktikum) (Gabung IN253 (P) kelas A)',
+            'is_active' => true,
+        ]);
+        $legacyTheorySched = \App\Models\Schedule::create([
+            'period_id' => $this->period->id,
+            'course_id' => $legacyCourse->id,
+            'class_code' => 'A',
+            'type' => \App\Enums\ScheduleType::THEORY,
+            'day_of_week' => 3,
+            'user_id' => $this->dosen->id,
+            'room_id' => 'ADV1',
+            'start_time' => '07:00:00',
+            'end_time' => '08:40:00',
+        ]);
+        $this->assertSame(
+            'Grafika Komputer (Teori) (Gabung IN253 (T) kelas A)',
+            $legacyTheorySched->displayCourseName(false)
+        );
+
+        // Halaman Jadwal Kelas Reguler (/sections) juga menampilkan (Teori) dan (Praktikum) dengan benar
+        $sectionsResp = $this->actingAs($this->admin)->get(route('sections.index'));
+        $sectionsResp->assertOk()
+            ->assertSee('Dasar Pemrograman Lanjut (Teori)')
+            ->assertSee('Dasar Pemrograman Lanjut (Praktikum)')
+            ->assertSee('Grafika Komputer (Teori) (Gabung IN253 (T) kelas A)');
     }
 }

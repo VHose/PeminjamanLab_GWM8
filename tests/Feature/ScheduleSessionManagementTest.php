@@ -17,8 +17,6 @@ use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Services\BookingService;
-use App\Services\ScheduleSessionGenerator;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -176,7 +174,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $session1 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $session2 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 2)->first();
@@ -241,8 +239,6 @@ class ScheduleSessionManagementTest extends TestCase
      */
     public function test_room_is_freed_only_for_cancelled_slot(): void
     {
-        $bookingService = app(BookingService::class);
-
         $schedule = Schedule::create([
             'period_id' => $this->period->id,
             'course_id' => $this->course->id,
@@ -255,7 +251,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $session1 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $session2 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 2)->first();
@@ -270,8 +266,8 @@ class ScheduleSessionManagementTest extends TestCase
         $end2   = Carbon::parse("{$date2} 10:00:00");
 
         // Awal: Keduanya aktif memblokir ruangan ADV1
-        $this->assertFalse($bookingService->isAvailable($this->adv1->id, $start1, $end1));
-        $this->assertFalse($bookingService->isAvailable($this->adv1->id, $start2, $end2));
+        $this->assertFalse(BookingDetail::isSlotAvailable($this->adv1->id, $start1, $end1));
+        $this->assertFalse(BookingDetail::isSlotAvailable($this->adv1->id, $start2, $end2));
 
         // Batalkan / liburkan pertemuan ke-2
         $this->actingAs($this->admin)->post(route('admin.schedule-sessions.toggle', [$schedule->id, 2]), [
@@ -279,10 +275,10 @@ class ScheduleSessionManagementTest extends TestCase
         ]);
 
         // Ruangan pada tanggal pertemuan ke-2 sekarang BEBAS dan dapat dipinjam
-        $this->assertTrue($bookingService->isAvailable($this->adv1->id, $start2, $end2), 'Slot pertemuan ke-2 harus bebas.');
+        $this->assertTrue(BookingDetail::isSlotAvailable($this->adv1->id, $start2, $end2), 'Slot pertemuan ke-2 harus bebas.');
 
         // Ruangan pada tanggal pertemuan ke-1 TETAP TERBLOKIR
-        $this->assertFalse($bookingService->isAvailable($this->adv1->id, $start1, $end1), 'Slot pertemuan ke-1 harus tetap terblokir.');
+        $this->assertFalse(BookingDetail::isSlotAvailable($this->adv1->id, $start1, $end1), 'Slot pertemuan ke-1 harus tetap terblokir.');
     }
 
     /**
@@ -290,8 +286,6 @@ class ScheduleSessionManagementTest extends TestCase
      */
     public function test_reactivate_meeting_and_prevent_conflict_when_slot_already_booked(): void
     {
-        $bookingService = app(BookingService::class);
-
         $schedule = Schedule::create([
             'period_id' => $this->period->id,
             'course_id' => $this->course->id,
@@ -304,7 +298,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $session2 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 2)->first();
         $date2 = $session2->session_date->toDateString();
@@ -346,7 +340,7 @@ class ScheduleSessionManagementTest extends TestCase
         // 6. Slot ADV1 kembali terblokir oleh kuliah pertemuan ke-2
         $start2 = Carbon::parse("{$date2} 08:00:00");
         $end2   = Carbon::parse("{$date2} 10:00:00");
-        $this->assertFalse($bookingService->isAvailable($this->adv1->id, $start2, $end2));
+        $this->assertFalse(BookingDetail::isSlotAvailable($this->adv1->id, $start2, $end2));
     }
 
     /**
@@ -366,10 +360,8 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        $generator = app(ScheduleSessionGenerator::class);
-
         // Generate pertama
-        $res1 = $generator->generateForPeriod($this->period);
+        $res1 = $this->period->generateScheduleSessions();
         $totalInitial = ScheduleSession::where('schedule_id', $schedule->id)->count();
         $this->assertSame(14, $totalInitial, 'Harus menghasilkan 14 pertemuan kuliah reguler.');
         $this->assertSame(14, $res1['created']);
@@ -382,7 +374,7 @@ class ScheduleSessionManagementTest extends TestCase
         ]);
 
         // Generate kedua (regenerate)
-        $res2 = $generator->generateForPeriod($this->period);
+        $res2 = $this->period->generateScheduleSessions();
         $this->assertSame(0, $res2['created'], 'Tidak boleh ada sesi baru yang dibuat duplikat.');
         $this->assertSame(14, $res2['skipped'], 'Semua 14 sesi yang ada harus dilewati/dipertahankan.');
 
@@ -415,7 +407,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         // Liburkan pertemuan ke-1 (Senin W01: 2026-09-14)
         $session1 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
@@ -433,12 +425,12 @@ class ScheduleSessionManagementTest extends TestCase
         $resAdmin->assertSee($this->course->name);
         $resAdmin->assertSee('toggle-' . $schedule->id . '-1'); // Ada elemen input toggle switch
 
-        // B. DOSEN PENGAJAR SENDIRI: Melihat sesi libur DAN melihat toggle switch pada jadwal yang ia ajar sendiri
+        // B. DOSEN PENGAJAR SENDIRI: Melihat sesi libur (view-only), TIDAK melihat toggle switch
         $resDosen = $this->actingAs($this->lecturer)->get($url);
         $resDosen->assertOk();
         $resDosen->assertSee('Kuliah Libur');
         $resDosen->assertSee($this->course->name);
-        $resDosen->assertSee('toggle-' . $schedule->id . '-1');
+        $resDosen->assertDontSee('toggle-' . $schedule->id . '-1');
 
         // B2. DOSEN LAIN (bukan pengajar mata kuliah tersebut): Melihat sesi libur, TIDAK melihat toggle switch
         $dosenRole = Role::where('name', 'Dosen')->first();
@@ -514,7 +506,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $toggleUrl = route('admin.schedule-sessions.toggle', [$schedule->id, 1]);
 
@@ -535,7 +527,7 @@ class ScheduleSessionManagementTest extends TestCase
         $this->actingAs($this->visitor)->post($toggleUrl)->assertForbidden();
         $this->actingAs($otherLecturer)->post($toggleUrl)->assertForbidden();
         $this->actingAs($this->kaprodi)->post($toggleUrl)->assertForbidden();
-        $this->actingAs($this->lecturer)->post($toggleUrl)->assertRedirect();
+        $this->actingAs($this->lecturer)->post($toggleUrl)->assertForbidden();
         $this->actingAs($this->staff)->post($toggleUrl)->assertRedirect();
         $this->actingAs($this->kalab)->post($toggleUrl)->assertRedirect();
     }
@@ -557,7 +549,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $updateUrl = route('admin.schedule-sessions.update', [$schedule->id, 1]);
 
@@ -612,7 +604,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $session = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $session->update([
@@ -663,7 +655,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $session = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $sessionDate = $session->session_date->toDateString();
@@ -720,7 +712,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $updateUrl = route('admin.schedule-sessions.update', [$schedule->id, 1]);
 
@@ -741,7 +733,7 @@ class ScheduleSessionManagementTest extends TestCase
         $this->actingAs($this->visitor)->patch($updateUrl, ['room_id' => $this->adv2->id])->assertForbidden();
         $this->actingAs($otherLecturer)->patch($updateUrl, ['room_id' => $this->adv2->id])->assertForbidden();
         $this->actingAs($this->kaprodi)->patch($updateUrl, ['room_id' => $this->adv2->id])->assertForbidden();
-        $this->actingAs($this->lecturer)->patch($updateUrl, ['room_id' => $this->adv2->id])->assertRedirect();
+        $this->actingAs($this->lecturer)->patch($updateUrl, ['room_id' => $this->adv2->id])->assertForbidden();
         $this->actingAs($this->staff)->patch($updateUrl, ['room_id' => $this->adv1->id])->assertRedirect();
         $this->actingAs($this->kalab)->patch($updateUrl, ['room_id' => $this->adv2->id])->assertRedirect();
     }
@@ -763,7 +755,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $updateUrl = route('admin.schedule-sessions.update', [$schedule->id, 1]);
 
@@ -798,7 +790,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $session = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $this->assertEquals('2026-09-14', $session->session_date->toDateString());
@@ -858,7 +850,7 @@ class ScheduleSessionManagementTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
 
         $updateUrl = route('admin.schedule-sessions.update', [$schedule->id, 1]);
 

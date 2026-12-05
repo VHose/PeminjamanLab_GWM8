@@ -2,14 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\StorePeriodRequest;
-use App\Http\Requests\UpdatePeriodRequest;
 use App\Models\ActivityLog;
 use App\Models\Period;
-use App\Services\ScheduleSessionGenerator;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class PeriodController extends Controller
@@ -26,9 +25,9 @@ class PeriodController extends Controller
         return view('admin.periods.create');
     }
 
-    public function store(StorePeriodRequest $request): RedirectResponse
+    public function store(Request $request): RedirectResponse
     {
-        $data = $request->validated();
+        $data = $this->validatePeriodData($request);
         $isActive = $request->boolean('is_active');
 
         DB::transaction(function () use ($data, $isActive, $request) {
@@ -57,9 +56,9 @@ class PeriodController extends Controller
         return view('admin.periods.edit', compact('period'));
     }
 
-    public function update(UpdatePeriodRequest $request, Period $period): RedirectResponse
+    public function update(Request $request, Period $period): RedirectResponse
     {
-        $data = $request->validated();
+        $data = $this->validatePeriodData($request, $period);
         $isActive = $request->boolean('is_active');
 
         DB::transaction(function () use ($period, $data, $isActive, $request) {
@@ -111,7 +110,6 @@ class PeriodController extends Controller
 
     public function destroy(Request $request, Period $period): RedirectResponse
     {
-        // Aturan: data master dinonaktifkan (is_active), bukan dihapus
         $period->update(['is_active' => false]);
 
         ActivityLog::record(
@@ -126,12 +124,9 @@ class PeriodController extends Controller
         return back()->with('success', "Periode {$period->name} dinonaktifkan.");
     }
 
-    public function regenerateSessions(
-        Request $request,
-        Period $period,
-        ScheduleSessionGenerator $generator
-    ): RedirectResponse {
-        $result = $generator->generateForPeriod($period);
+    public function regenerateSessions(Request $request, Period $period): RedirectResponse
+    {
+        $result = $period->generateScheduleSessions();
 
         ActivityLog::record(
             $request->user()->id,
@@ -143,5 +138,60 @@ class PeriodController extends Controller
         );
 
         return back()->with('success', "Generate pertemuan jadwal selesai: {$result['created']} sesi baru ditambahkan, {$result['skipped']} sesi yang sudah ada dipertahankan.");
+    }
+
+    private function validatePeriodData(Request $request, ?Period $period = null): array
+    {
+        $nameRule = Rule::unique('period', 'name');
+        if ($period) {
+            $nameRule->ignore($period->id);
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:20', $nameRule],
+            'start_date' => ['required', 'date'],
+            'end_date' => ['required', 'date', 'after:start_date'],
+            'uts_start' => ['nullable', 'date'],
+            'uts_end' => ['nullable', 'date', 'required_with:uts_start', 'after_or_equal:uts_start'],
+            'uas_start' => ['nullable', 'date'],
+            'uas_end' => ['nullable', 'date', 'required_with:uas_start', 'after_or_equal:uas_start'],
+            'is_active' => ['nullable', 'boolean'],
+        ], [
+            'name.required' => 'Nama periode wajib diisi (contoh: 2026/2027 Ganjil).',
+            'name.unique' => 'Nama periode sudah digunakan.',
+            'start_date.required' => 'Tanggal mulai periode wajib diisi.',
+            'end_date.required' => 'Tanggal akhir periode wajib diisi.',
+            'end_date.after' => 'Tanggal akhir periode harus setelah tanggal mulai.',
+        ]);
+
+        $errors = [];
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
+
+        if (Carbon::parse($startDate)->dayOfWeekIso !== 1) {
+            $errors['start_date'] = 'Tanggal mulai periode (start_date) wajib jatuh pada hari Senin.';
+        }
+
+        if (! empty($validated['uts_start']) && ($validated['uts_start'] < $startDate || $validated['uts_start'] > $endDate)) {
+            $errors['uts_start'] = 'Tanggal mulai UTS harus berada di dalam rentang periode.';
+        }
+        if (! empty($validated['uts_end']) && ($validated['uts_end'] < $startDate || $validated['uts_end'] > $endDate)) {
+            $errors['uts_end'] = 'Tanggal selesai UTS harus berada di dalam rentang periode.';
+        }
+        if (! empty($validated['uas_start']) && ($validated['uas_start'] < $startDate || $validated['uas_start'] > $endDate)) {
+            $errors['uas_start'] = 'Tanggal mulai UAS harus berada di dalam rentang periode.';
+        }
+        if (! empty($validated['uas_end']) && ($validated['uas_end'] < $startDate || $validated['uas_end'] > $endDate)) {
+            $errors['uas_end'] = 'Tanggal selesai UAS harus berada di dalam rentang periode.';
+        }
+        if (! empty($validated['uts_end']) && ! empty($validated['uas_start']) && $validated['uas_start'] <= $validated['uts_end']) {
+            $errors['uas_start'] = 'Rentang UAS harus dimulai setelah rentang UTS selesai.';
+        }
+
+        if (! empty($errors)) {
+            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        }
+
+        return $validated;
     }
 }

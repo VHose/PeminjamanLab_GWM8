@@ -63,8 +63,16 @@
             <tbody>
                 @php
                     $dayNames = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu'];
+                    $sectionTypesByCourse = [];
+                    foreach ($sections as $secItem) {
+                        $tVal = $secItem->type instanceof \App\Enums\ScheduleType ? $secItem->type->value : (int) $secItem->type;
+                        $sectionTypesByCourse["{$secItem->period_id}|{$secItem->course_id}"][$tVal] = true;
+                    }
                 @endphp
                 @foreach($sections as $section)
+                    @php
+                        $secHasBothTypes = count($sectionTypesByCourse["{$section->period_id}|{$section->course_id}"] ?? []) > 1;
+                    @endphp
                     <tr data-period="{{ $section->period_id }}" data-day="{{ $section->day_of_week }}" data-room="{{ $section->room_id }}">
                         <td>{{ $section->period->name ?? '-' }}</td>
                         <td>
@@ -76,7 +84,7 @@
                             <span class="badge text-bg-light border">{{ $section->class_code }}</span>
                         </td>
                         <td>
-                            <div class="fw-bold">{{ $section->course->name ?? '-' }}</div>
+                            <div class="fw-bold">{{ $section->displayCourseName($secHasBothTypes) }}</div>
                             <div class="small text-muted">{{ $section->course->id ?? '-' }}</div>
                         </td>
                         <td class="fw-bold">{{ $section->room->code ?? '-' }}</td>

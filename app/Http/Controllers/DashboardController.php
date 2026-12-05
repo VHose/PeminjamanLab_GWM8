@@ -3,15 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Enums\BookingDetailStatus;
+use App\Enums\ScheduleType;
 use App\Enums\WeekType;
 use App\Models\BookingDetail;
 use App\Models\Period;
 use App\Models\Room;
 use App\Models\Schedule;
-use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
-use App\Services\BookingService;
-use App\Services\PeriodWeekCalendar;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,104 +18,42 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function __invoke(
-        Request $request,
-        PeriodWeekCalendar $calendarService,
-        BookingService $bookingService
-    ): View {
+    public function __invoke(Request $request): View
+    {
         $allPeriods = Period::with('holidays')->orderByDesc('start_date')->get();
+        $defaultPeriod = $allPeriods->firstWhere('is_active', true) ?: $allPeriods->first();
         $selectedPeriodId = $request->query('period_id');
 
-        $defaultPeriod = $allPeriods->firstWhere('is_active', true) ?: $allPeriods->first();
-        $period = $selectedPeriodId
-            ? ($allPeriods->firstWhere('id', $selectedPeriodId) ?: $defaultPeriod)
-            : $defaultPeriod;
+        if ($selectedPeriodId) {
+            $period = $allPeriods->firstWhere('id', $selectedPeriodId) ?: $defaultPeriod;
+        } else {
+            $period = $defaultPeriod;
+        }
 
         $today = now();
-        $calendarsByPeriod = [];
-        $kuliahWeekByMeeting = [];
-        $defaultWeekByPeriod = [];
-
-        foreach ($allPeriods as $p) {
-            $pHolidays = $p->holidays->map(fn ($h) => [
-                'start_date' => $h->start_date->toDateString(),
-                'end_date'   => $h->end_date->toDateString(),
-                'note'       => $h->note,
-            ])->all();
-
-            $pCal = $calendarService->buildCalendar(
-                $p->start_date->toDateString(),
-                $p->end_date->toDateString(),
-                $p->uts_start?->toDateString(),
-                $p->uts_end?->toDateString(),
-                $p->uas_start?->toDateString(),
-                $p->uas_end?->toDateString(),
-                $pHolidays
-            );
-
-            $calendarsByPeriod[$p->id] = $pCal;
-            $defWeek = $calendarService->findDefaultWeek($pCal, $today) ?? ($pCal[0] ?? null);
-            $defaultWeekByPeriod[$p->id] = $defWeek['week_index'] ?? 1;
-
-            $kuliahWeekByMeeting[$p->id] = [];
-            foreach ($pCal as $w) {
-                if ($w['type'] === WeekType::KULIAH && ! empty($w['meeting_no'])) {
-                    $kuliahWeekByMeeting[$p->id][(int) $w['meeting_no']] = $w;
-                }
-            }
-        }
+        [$calendarsByPeriod, $kuliahWeekByMeeting, $defaultWeekByPeriod] = $this->buildCalendarContext($allPeriods, $today);
 
         $calendar = $period ? ($calendarsByPeriod[$period->id] ?? []) : [];
         $selectedWeek = null;
-
         if ($period && ! empty($calendar)) {
-            $requestedWeekIndex = $request->query('week');
-            if ($requestedWeekIndex !== null) {
-                $selectedWeek = collect($calendar)->firstWhere('week_index', (int) $requestedWeekIndex);
-            }
-
-            if (! $selectedWeek) {
-                $defIdx = $defaultWeekByPeriod[$period->id] ?? 1;
-                $selectedWeek = collect($calendar)->firstWhere('week_index', $defIdx) ?? ($calendar[0] ?? null);
-            }
+            $defaultIdx = $defaultWeekByPeriod[$period->id] ?? 1;
+            $selectedWeek = $this->resolveSelectedWeek($calendar, $defaultIdx, $request);
         }
-
         $weekIndex = $selectedWeek['week_index'] ?? 1;
 
-        // Hari yang dipilih: 1: Senin ... 6: Sabtu (Minggu ditolak/tidak ada)
-        $defaultDay = 1;
-        if ($selectedWeek && $today->toDateString() >= $selectedWeek['start_date'] && $today->toDateString() <= $selectedWeek['saturday_date']) {
-            $isoDay = $today->dayOfWeekIso;
-            if ($isoDay >= 1 && $isoDay <= 6) {
-                $defaultDay = $isoDay;
-            }
-        }
-
+        $defaultDay = $this->resolveDefaultHomeDay($selectedWeek, $today);
         $day = max(1, min(6, (int) $request->query('day', $defaultDay)));
 
-        // Hitung tanggal konkret berdasarkan selectedWeek dan day
-        $date = now();
-        $selectedDayInfo = null;
-        if ($selectedWeek) {
-            if ($day === 6) {
-                $date = Carbon::parse($selectedWeek['saturday_date']);
-                $selectedDayInfo = $selectedWeek['saturday'];
-            } else {
-                $dayIndex = $day - 1;
-                $date = Carbon::parse($selectedWeek['days'][$dayIndex]['date']);
-                $selectedDayInfo = $selectedWeek['days'][$dayIndex];
-            }
-        }
+        [$date, $selectedDayInfo] = $this->resolveTargetDate($selectedWeek, $day, $today);
 
         $selectedRoomId = $request->query('room_id');
         $allRooms = Room::where('is_active', true)->orderBy('id')->get();
-        $rooms = $allRooms->when($selectedRoomId, fn ($q, $id) => $q->where('id', $id));
+        $rooms = $selectedRoomId ? $allRooms->where('id', $selectedRoomId) : $allRooms;
 
-        // Hak akses sesi nonaktif (libur) dan toggle
+        // Dosen & Kaprodi tetap bisa melihat sesi libur secara view-only; hanya Admin/Kalab/Staf Lab yang bisa mengubah jadwal
         $user = $request->user();
         $canSeeInactiveSessions = false;
         $isAdminOrLabStaff = false;
-        $isLecturerOrKaprodi = false;
 
         if ($user) {
             if ($user->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab')) {
@@ -124,276 +61,71 @@ class DashboardController extends Controller
                 $isAdminOrLabStaff = true;
             } elseif ($user->hasRole('Kepala_Prodi', 'Dosen')) {
                 $canSeeInactiveSessions = true;
-                $isLecturerOrKaprodi = true;
             }
         }
 
-        // Tentukan apakah user merupakan role internal
         $isInternal = $user && $user->isInternal($period?->id);
+        $targetDateStr = $date->toDateString();
+        $checkInitialDay = ($period && $selectedWeek && $day >= 1 && $day <= 6);
+        $selectedPeriodInt = $period ? (int) $period->id : 0;
 
-        // Ambil seluruh jadwal induk sekali, petakan metadata per schedule_id & kelompok kelas gabungan (Gabung)
-        $schedulesById = [];
-        $schedulesMap = [];
-        $groupKeyByScheduleId = [];
-        $isGabungByScheduleId = [];
-        $bestSessionByGroupWeek = [];
+        [$schedulesMap, $frontendSessions, $initialDaySessions] = $this->loadScheduleCollections(
+            $allPeriods,
+            $kuliahWeekByMeeting,
+            $canSeeInactiveSessions,
+            $isInternal,
+            $isAdminOrLabStaff,
+            $checkInitialDay,
+            $selectedPeriodInt,
+            $targetDateStr
+        );
 
-        if ($allPeriods->isNotEmpty()) {
-            $allSchedules = Schedule::with(['course.studyProgram', 'lecturer', 'room'])
-                ->whereIn('period_id', $allPeriods->pluck('id'))
-                ->get();
+        $frontendBookings = $this->loadFrontendBookings($isInternal);
+        $timeSlots = $this->buildTimeSlots();
 
-            $groupedSchedules = [];
-            foreach ($allSchedules as $sc) {
-                $sId = (int) $sc->id;
-                $schedulesById[$sId] = $sc;
-                $gk = "{$sc->period_id}|{$sc->day_of_week}|{$sc->room_id}|{$sc->start_time}|{$sc->end_time}";
-                $groupKeyByScheduleId[$sId] = $gk;
-                $isGabungByScheduleId[$sId] = stripos($sc->course?->name ?? '', 'Gabung') !== false ? 1 : 0;
-                $groupedSchedules[$gk][] = $sc;
-            }
-
-            foreach ($groupedSchedules as $schedGroup) {
-                $combinedIds = array_map(fn (Schedule $x) => (int) $x->id, $schedGroup);
-                $canManageGroup = $isAdminOrLabStaff;
-                if (! $canManageGroup && $isLecturerOrKaprodi && $user) {
-                    foreach ($schedGroup as $sib) {
-                        if ($user->teachesSchedule($sib)) {
-                            $canManageGroup = true;
-                            break;
-                        }
-                    }
-                }
-
-                foreach ($schedGroup as $sc) {
-                    $schedulesMap[(int) $sc->id] = [
-                        'period_id'     => (int) $sc->period_id,
-                        'combined_ids'  => $combinedIds,
-                        'parent_room'   => $sc->room ? $sc->room->labelWithCapacity() : '-',
-                        'parent_start'  => substr($sc->start_time ?? '', 0, 5),
-                        'parent_end'    => substr($sc->end_time ?? '', 0, 5),
-                        'course_name'   => $sc->course?->name ?? 'Kuliah',
-                        'class_code'    => $sc->class_code ?? '',
-                        'color_hex'     => $sc->course?->studyProgram?->color_hex ?? '#E2E3E5',
-                        'lecturer_name' => ($isInternal && $sc->lecturer) ? $sc->lecturer->name : '',
-                        'can_manage'    => $canManageGroup,
-                    ];
-                }
-            }
-
-            if (! empty($schedulesById)) {
-                $sessionsQuery = DB::table('schedule_session')
-                    ->select(['schedule_id', 'week_no', 'session_date', 'is_active', 'room_id', 'start_time', 'end_time', 'note'])
-                    ->whereIn('schedule_id', array_keys($schedulesById));
-
-                if (! $canSeeInactiveSessions) {
-                    $sessionsQuery->where('is_active', true);
-                }
-
-                $bestRankByGroupWeek = [];
-                foreach ($sessionsQuery->get() as $s) {
-                    $sId = (int) $s->schedule_id;
-                    if (! isset($schedulesById[$sId])) {
-                        continue;
-                    }
-                    $gwKey = ($groupKeyByScheduleId[$sId] ?? ('single_' . $sId)) . '|' . $s->week_no;
-                    $rank = [
-                        $s->is_active ? 0 : 1,
-                        $isGabungByScheduleId[$sId] ?? 0,
-                        $sId,
-                    ];
-
-                    if (! isset($bestRankByGroupWeek[$gwKey]) || $rank < $bestRankByGroupWeek[$gwKey]) {
-                        $bestRankByGroupWeek[$gwKey] = $rank;
-                        $bestSessionByGroupWeek[$gwKey] = $s;
-                    }
-                }
-            }
-        }
-
-        // Ambil seluruh data peminjaman (PENDING & APPROVED) sekali saja untuk front-end & tanggal awal
-        $allBookings = BookingDetail::with(['booking.user', 'room'])
-            ->whereIn('status', [BookingDetailStatus::PENDING, BookingDetailStatus::APPROVED])
-            ->get();
-
-        $allBookings->each(function (BookingDetail $bookingDetail) use ($isInternal) {
-            $rawName = $bookingDetail->booking->pic_name ?? $bookingDetail->booking->user?->name ?? 'Peminjam';
-            if ($isInternal) {
-                $bookingDetail->display_requester = $rawName;
-            } else {
-                $cleanName = preg_replace('/\s*\([^)]*\)?/', '', (string) $rawName);
-                $words = preg_split('/\s+/u', trim((string) $cleanName), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-                $initials = [];
-                foreach ($words as $w) {
-                    if (preg_match('/\p{L}/u', $w, $m)) {
-                        $initials[] = mb_strtolower($m[0]);
-                    }
-                }
-                $bookingDetail->display_requester = 'Peminjaman oleh ' . (implode('.', $initials) ?: 'pemohon');
-            }
-        });
-
-        // Jam operasional lab: Senin - Sabtu (07:00 - 22:00) per 30 menit
-        $timeSlots = [];
-        $curH = 7;
-        $curM = 0;
-        while ($curH < 22) {
-            $slotStart = sprintf('%02d:%02d', $curH, $curM);
-            $curM += 30;
-            if ($curM >= 60) {
-                $curM -= 60;
-                $curH++;
-            }
-            $slotEnd = sprintf('%02d:%02d', $curH, $curM);
-            $timeSlots[] = [
-                'start' => $slotStart,
-                'end'   => $slotEnd,
-                'label' => "{$slotStart} - {$slotEnd}",
-            ];
-        }
-
-        // Ambil study program aktif yang relevan dengan jadwal lab untuk keterangan warna (legend)
         $studyPrograms = StudyProgram::where('is_active', true)
             ->where(function ($q) {
-                $q->whereIn('id', ['72', '73', '79'])
-                  ->orWhereHas('courses');
+                $q->whereIn('id', ['72', '73', '79'])->orWhereHas('courses');
             })
             ->orderBy('id')
             ->get();
 
-        $pendingVisitorCount = ($user && $user->hasRole('Kepala_Lab', 'Staf_Lab', 'Admin'))
-            ? \App\Models\User::where('status', 'pending')->count()
-            : 0;
+        $pendingVisitorCount = 0;
+        if ($user && $user->hasRole('Kepala_Lab', 'Staf_Lab', 'Admin')) {
+            User::purgeExpiredUnverifiedVisitors();
+            $pendingVisitorCount = User::where('status', 'pending')
+                ->whereNotNull('email_verified_at')
+                ->count();
+        }
 
-        $defaultPeriodObj = $defaultPeriod;
-        $defaultCal = $defaultPeriodObj ? ($calendarsByPeriod[$defaultPeriodObj->id] ?? []) : [];
-        $defaultWeekIdx = $defaultPeriodObj ? ($defaultWeekByPeriod[$defaultPeriodObj->id] ?? 1) : 1;
+        $defaultCal = $defaultPeriod ? ($calendarsByPeriod[$defaultPeriod->id] ?? []) : [];
+        $defaultWeekIdx = $defaultPeriod ? ($defaultWeekByPeriod[$defaultPeriod->id] ?? 1) : 1;
         $defaultWeekObj = collect($defaultCal)->firstWhere('week_index', $defaultWeekIdx) ?? ($defaultCal[0] ?? null);
-        $defaultHomeDay = 1;
-        if ($defaultWeekObj && $today->toDateString() >= $defaultWeekObj['start_date'] && $today->toDateString() <= $defaultWeekObj['saturday_date']) {
-            $iso = $today->dayOfWeekIso;
-            if ($iso >= 1 && $iso <= 6) {
-                $defaultHomeDay = $iso;
-            }
-        }
+        $defaultHomeDay = $this->resolveDefaultHomeDay($defaultWeekObj, $today);
 
-        $frontendPeriods = $allPeriods->map(function (Period $p) use ($calendarsByPeriod, $defaultWeekByPeriod) {
-            $pCal = collect($calendarsByPeriod[$p->id] ?? [])->map(function (array $w) {
-                return [
-                    'week_index'    => $w['week_index'],
-                    'label'         => $w['label'],
-                    'type'          => $w['type'] instanceof WeekType ? $w['type']->value : (string) $w['type'],
-                    'start_date'    => $w['start_date'],
-                    'saturday_date' => $w['saturday_date'],
-                    'days'          => array_map(fn ($d) => [
-                        'date'         => $d['date'],
-                        'is_holiday'   => (bool) ($d['is_holiday'] ?? false),
-                        'holiday_note' => $d['holiday_note'] ?? null,
-                    ], $w['days']),
-                    'saturday'      => [
-                        'date'         => $w['saturday']['date'],
-                        'is_holiday'   => (bool) ($w['saturday']['is_holiday'] ?? false),
-                        'holiday_note' => $w['saturday']['holiday_note'] ?? null,
-                    ],
-                ];
-            })->values()->all();
-
-            return [
-                'id'                 => $p->id,
-                'name'               => $p->name,
-                'is_active'          => (bool) $p->is_active,
-                'start_date'         => $p->start_date->toDateString(),
-                'end_date'           => $p->end_date->toDateString(),
-                'default_week_index' => $defaultWeekByPeriod[$p->id] ?? 1,
-                'calendar'           => $pCal,
-            ];
-        })->values()->all();
-
-        $targetDateStr = $date->toDateString();
-        $checkInitialDay = ($period && $selectedWeek && $day >= 1 && $day <= 6);
-        $selectedPeriodInt = $period ? (int) $period->id : 0;
-        $sessionBaseUrl = url('/admin/schedule-sessions');
-
-        $frontendSessions = [];
-        $initialDaySessions = [];
-
-        foreach ($bestSessionByGroupWeek as $s) {
-            $sId = (int) $s->schedule_id;
-            $sc = $schedulesById[$sId];
-            $pId = (int) ($sc->period_id ?? 0);
-            $wNo = (int) $s->week_no;
-            $dayIdx = max(0, ((int) ($sc->day_of_week ?? 1)) - 1);
-            $curDateStr = substr((string) $s->session_date, 0, 10);
-            $defaultDateStr = $kuliahWeekByMeeting[$pId][$wNo]['days'][$dayIdx]['date'] ?? $curDateStr;
-            $isActiveBool = (bool) $s->is_active;
-            $effRoom = ($s->room_id !== null && $s->room_id !== '') ? $s->room_id : $sc->room_id;
-            $effStart = substr(($s->start_time ?: $sc->start_time), 0, 5);
-            $effEnd = substr(($s->end_time ?: $sc->end_time), 0, 5);
-            $ovRoom = $s->room_id ?? '';
-            $ovStart = $s->start_time ? substr($s->start_time, 0, 5) : '';
-            $ovEnd = $s->end_time ? substr($s->end_time, 0, 5) : '';
-            $noteStr = $s->note ?? '';
-
-            // Tuple ringkas: [0:schedule_id, 1:week_no, 2:date, 3:is_active, 4:room_id, 5:start, 6:end, 7?:default_date, 8?:ov_room, 9?:ov_start, 10?:ov_end, 11?:note]
-            $tuple = [$sId, $wNo, $curDateStr, $isActiveBool ? 1 : 0, $effRoom, $effStart, $effEnd];
-            if ($defaultDateStr !== $curDateStr || $ovRoom !== '' || $ovStart !== '' || $ovEnd !== '' || $noteStr !== '') {
-                $tuple[] = $defaultDateStr !== $curDateStr ? $defaultDateStr : '';
-                $tuple[] = $ovRoom;
-                $tuple[] = $ovStart;
-                $tuple[] = $ovEnd;
-                $tuple[] = $noteStr;
-            }
-            $frontendSessions[] = $tuple;
-
-            if ($checkInitialDay && $pId === $selectedPeriodInt && $curDateStr === $targetDateStr) {
-                $meta = $schedulesMap[$sId] ?? [];
-                $initialDaySessions[] = array_merge($meta, [
-                    'schedule_id'    => $sId,
-                    'week_no'        => $wNo,
-                    'date'           => $curDateStr,
-                    'default_date'   => $defaultDateStr,
-                    'is_active'      => $isActiveBool,
-                    'room_id'        => $effRoom,
-                    'override_room'  => $ovRoom,
-                    'start'          => $effStart,
-                    'end'            => $effEnd,
-                    'override_start' => $ovStart,
-                    'override_end'   => $ovEnd,
-                    'note'           => $noteStr,
-                    'toggle_url'     => "{$sessionBaseUrl}/{$sId}/{$wNo}/toggle",
-                    'update_url'     => "{$sessionBaseUrl}/{$sId}/{$wNo}",
-                ]);
-            }
-        }
-
-        $frontendBookings = $allBookings->map(function (BookingDetail $b) {
-            $isPending = $b->status === BookingDetailStatus::PENDING;
-            return [
-                'key'               => 'bk_' . $b->booking_id . '_' . $b->room_id . '_' . $b->start_time,
-                'date'              => $b->booking_date->toDateString(),
-                'room_id'           => $b->room_id,
-                'start'             => substr($b->start_time, 0, 5),
-                'end'               => substr($b->end_time, 0, 5),
-                'is_pending'        => $isPending,
-                'display_requester' => $b->display_requester,
-            ];
-        })->values()->all();
-
+        $frontendPeriods = $this->buildFrontendPeriods($allPeriods, $calendarsByPeriod, $defaultWeekByPeriod);
         $frontendRooms = $allRooms->map(fn (Room $r) => [
-            'id'    => $r->id,
-            'name'  => $r->name,
+            'id' => $r->id,
+            'name' => $r->name,
             'label' => $r->labelWithCapacity(),
         ])->values()->all();
 
-        $minBookingDatetime = now()->addDays(2)->format('Y-m-d H:i');
+        $minBookingDatetime = $isInternal
+            ? now()->format('Y-m-d H:i')
+            : now()->startOfDay()->addDays(2)->format('Y-m-d 00:00');
 
         $initialVisibleRooms = $rooms->map(fn (Room $r) => [
-            'id'    => $r->id,
-            'name'  => $r->name,
+            'id' => $r->id,
+            'name' => $r->name,
             'label' => $r->labelWithCapacity(),
         ])->values()->all();
 
-        $initialDayBookings = array_values(array_filter($frontendBookings, fn (array $b) => $b['date'] === $targetDateStr));
+        $initialDayBookings = [];
+        foreach ($frontendBookings as $fb) {
+            if ($fb['date'] === $targetDateStr) {
+                $initialDayBookings[] = $fb;
+            }
+        }
 
         $initialGridRows = $this->buildGridRows(
             $initialVisibleRooms,
@@ -406,21 +138,21 @@ class DashboardController extends Controller
         );
 
         $scheduleFrontendPayload = base64_encode(json_encode([
-            'is_internal'          => (bool) $isInternal,
-            'can_see_inactive'     => (bool) $canSeeInactiveSessions,
+            'is_internal' => (bool) $isInternal,
+            'can_see_inactive' => (bool) $canSeeInactiveSessions,
             'min_booking_datetime' => $minBookingDatetime,
-            'default_state'        => [
-                'period_id' => $defaultPeriodObj ? (string) $defaultPeriodObj->id : '',
-                'week'      => (int) $defaultWeekIdx,
-                'day'       => (int) $defaultHomeDay,
-                'room_id'   => '',
+            'default_state' => [
+                'period_id' => $defaultPeriod ? (string) $defaultPeriod->id : '',
+                'week' => (int) $defaultWeekIdx,
+                'day' => (int) $defaultHomeDay,
+                'room_id' => '',
             ],
-            'time_slots'           => $timeSlots,
-            'rooms'                => $frontendRooms,
-            'periods'              => $frontendPeriods,
-            'schedules'            => $schedulesMap,
-            'sessions'             => $frontendSessions,
-            'bookings'             => $frontendBookings,
+            'time_slots' => $timeSlots,
+            'rooms' => $frontendRooms,
+            'periods' => $frontendPeriods,
+            'schedules' => $schedulesMap,
+            'sessions' => $frontendSessions,
+            'bookings' => $frontendBookings,
         ]));
 
         return view('welcome', compact(
@@ -443,6 +175,349 @@ class DashboardController extends Controller
         ));
     }
 
+    private function buildCalendarContext($allPeriods, $today): array
+    {
+        $calendarsByPeriod = [];
+        $kuliahWeekByMeeting = [];
+        $defaultWeekByPeriod = [];
+
+        foreach ($allPeriods as $p) {
+            $pCal = $p->weekCalendar();
+            $calendarsByPeriod[$p->id] = $pCal;
+
+            $defWeek = Period::findDefaultWeek($pCal, $today) ?? ($pCal[0] ?? null);
+            $defaultWeekByPeriod[$p->id] = $defWeek['week_index'] ?? 1;
+
+            $kuliahWeekByMeeting[$p->id] = [];
+            foreach ($pCal as $w) {
+                if ($w['type'] === WeekType::KULIAH && ! empty($w['meeting_no'])) {
+                    $kuliahWeekByMeeting[$p->id][(int) $w['meeting_no']] = $w;
+                }
+            }
+        }
+
+        return [$calendarsByPeriod, $kuliahWeekByMeeting, $defaultWeekByPeriod];
+    }
+
+    private function resolveSelectedWeek(array $calendar, int $defaultIdx, Request $request): ?array
+    {
+        $requestedWeekIndex = $request->query('week');
+        if ($requestedWeekIndex !== null) {
+            foreach ($calendar as $week) {
+                if ((int) $week['week_index'] === (int) $requestedWeekIndex) {
+                    return $week;
+                }
+            }
+        }
+
+        foreach ($calendar as $week) {
+            if ((int) $week['week_index'] === $defaultIdx) {
+                return $week;
+            }
+        }
+
+        return $calendar[0] ?? null;
+    }
+
+    private function resolveDefaultHomeDay(?array $weekObj, $today): int
+    {
+        if ($weekObj && $today->toDateString() >= $weekObj['start_date'] && $today->toDateString() <= $weekObj['saturday_date']) {
+            $isoDay = $today->dayOfWeekIso;
+            if ($isoDay >= 1 && $isoDay <= 6) {
+                return $isoDay;
+            }
+        }
+
+        return 1;
+    }
+
+    private function resolveTargetDate(?array $selectedWeek, int $day, $today): array
+    {
+        if (! $selectedWeek) {
+            return [$today->copy(), null];
+        }
+
+        if ($day === 6) {
+            return [Carbon::parse($selectedWeek['saturday_date']), $selectedWeek['saturday']];
+        }
+
+        $dayIndex = $day - 1;
+
+        return [Carbon::parse($selectedWeek['days'][$dayIndex]['date']), $selectedWeek['days'][$dayIndex]];
+    }
+
+    private function loadScheduleCollections(
+        $allPeriods,
+        array $kuliahWeekByMeeting,
+        bool $canSeeInactiveSessions,
+        bool $isInternal,
+        bool $isAdminOrLabStaff,
+        bool $checkInitialDay,
+        int $selectedPeriodInt,
+        string $targetDateStr
+    ): array {
+        if ($allPeriods->isEmpty()) {
+            return [[], [], []];
+        }
+
+        $allSchedules = Schedule::with(['course.studyProgram', 'lecturer', 'room'])
+            ->whereIn('period_id', $allPeriods->pluck('id'))
+            ->get();
+
+        $schedulesById = [];
+        $groupedSchedules = [];
+        $groupKeyByScheduleId = [];
+        $isGabungByScheduleId = [];
+        $typesByPeriodCourse = [];
+
+        foreach ($allSchedules as $sc) {
+            $sId = (int) $sc->id;
+            $schedulesById[$sId] = $sc;
+
+            $gk = "{$sc->period_id}|{$sc->day_of_week}|{$sc->room_id}|{$sc->start_time}|{$sc->end_time}";
+            $groupKeyByScheduleId[$sId] = $gk;
+            $isGabungByScheduleId[$sId] = stripos($sc->course?->name ?? '', 'Gabung') !== false;
+            $groupedSchedules[$gk][] = $sc;
+
+            $typeInt = $sc->type instanceof ScheduleType ? $sc->type->value : (int) $sc->type;
+            $typesByPeriodCourse["{$sc->period_id}|{$sc->course_id}"][$typeInt] = true;
+        }
+
+        $schedulesMap = [];
+        foreach ($groupedSchedules as $schedGroup) {
+            $combinedIds = [];
+            foreach ($schedGroup as $x) {
+                $combinedIds[] = (int) $x->id;
+            }
+
+            foreach ($schedGroup as $sc) {
+                $hasBothTypes = count($typesByPeriodCourse["{$sc->period_id}|{$sc->course_id}"] ?? []) > 1;
+                $schedulesMap[(int) $sc->id] = [
+                    'period_id' => (int) $sc->period_id,
+                    'combined_ids' => $combinedIds,
+                    'parent_room' => $sc->room ? $sc->room->labelWithCapacity() : '-',
+                    'parent_start' => substr($sc->start_time ?? '', 0, 5),
+                    'parent_end' => substr($sc->end_time ?? '', 0, 5),
+                    'course_name' => $sc->displayCourseName($hasBothTypes),
+                    'class_code' => $sc->class_code ?? '',
+                    'color_hex' => $sc->course?->studyProgram?->color_hex ?? '#E2E3E5',
+                    'lecturer_name' => ($isInternal && $sc->lecturer) ? $sc->lecturer->name : '',
+                    'can_manage' => $isAdminOrLabStaff,
+                ];
+            }
+        }
+
+        if (empty($schedulesById)) {
+            return [$schedulesMap, [], []];
+        }
+
+        $sessionsQuery = DB::table('schedule_session')
+            ->select(['schedule_id', 'week_no', 'session_date', 'is_active', 'room_id', 'start_time', 'end_time', 'note'])
+            ->whereIn('schedule_id', array_keys($schedulesById));
+
+        if (! $canSeeInactiveSessions) {
+            $sessionsQuery->where('is_active', true);
+        }
+
+        $bestSessionByGroupWeek = [];
+        foreach ($sessionsQuery->get() as $s) {
+            $sId = (int) $s->schedule_id;
+            if (! isset($schedulesById[$sId])) {
+                continue;
+            }
+
+            $gwKey = ($groupKeyByScheduleId[$sId] ?? "single_{$sId}") . "|{$s->week_no}";
+            if (! isset($bestSessionByGroupWeek[$gwKey])) {
+                $bestSessionByGroupWeek[$gwKey] = $s;
+                continue;
+            }
+
+            $current = $bestSessionByGroupWeek[$gwKey];
+            if ($this->isPreferredGroupSession($s, $current, $isGabungByScheduleId)) {
+                $bestSessionByGroupWeek[$gwKey] = $s;
+            }
+        }
+
+        $sessionBaseUrl = url('/admin/schedule-sessions');
+        $frontendSessions = [];
+        $initialDaySessions = [];
+
+        foreach ($bestSessionByGroupWeek as $s) {
+            $sId = (int) $s->schedule_id;
+            $sc = $schedulesById[$sId];
+            $pId = (int) ($sc->period_id ?? 0);
+            $wNo = (int) $s->week_no;
+            $dayIdx = max(0, ((int) ($sc->day_of_week ?? 1)) - 1);
+            $curDateStr = substr((string) $s->session_date, 0, 10);
+            $defaultDateStr = $kuliahWeekByMeeting[$pId][$wNo]['days'][$dayIdx]['date'] ?? $curDateStr;
+            $isActiveBool = (bool) $s->is_active;
+
+            $effRoom = ($s->room_id !== null && $s->room_id !== '') ? $s->room_id : $sc->room_id;
+            $effStart = substr(($s->start_time ?: $sc->start_time), 0, 5);
+            $effEnd = substr(($s->end_time ?: $sc->end_time), 0, 5);
+            $ovRoom = $s->room_id ?? '';
+            $ovStart = $s->start_time ? substr($s->start_time, 0, 5) : '';
+            $ovEnd = $s->end_time ? substr($s->end_time, 0, 5) : '';
+            $noteStr = $s->note ?? '';
+
+            $tuple = [$sId, $wNo, $curDateStr, $isActiveBool ? 1 : 0, $effRoom, $effStart, $effEnd];
+            if ($defaultDateStr !== $curDateStr || $ovRoom !== '' || $ovStart !== '' || $ovEnd !== '' || $noteStr !== '') {
+                $tuple[] = $defaultDateStr !== $curDateStr ? $defaultDateStr : '';
+                $tuple[] = $ovRoom;
+                $tuple[] = $ovStart;
+                $tuple[] = $ovEnd;
+                $tuple[] = $noteStr;
+            }
+            $frontendSessions[] = $tuple;
+
+            if ($checkInitialDay && $pId === $selectedPeriodInt && $curDateStr === $targetDateStr) {
+                $meta = $schedulesMap[$sId] ?? [];
+                $initialDaySessions[] = array_merge($meta, [
+                    'schedule_id' => $sId,
+                    'week_no' => $wNo,
+                    'date' => $curDateStr,
+                    'default_date' => $defaultDateStr,
+                    'is_active' => $isActiveBool,
+                    'room_id' => $effRoom,
+                    'override_room' => $ovRoom,
+                    'start' => $effStart,
+                    'end' => $effEnd,
+                    'override_start' => $ovStart,
+                    'override_end' => $ovEnd,
+                    'note' => $noteStr,
+                    'toggle_url' => "{$sessionBaseUrl}/{$sId}/{$wNo}/toggle",
+                    'update_url' => "{$sessionBaseUrl}/{$sId}/{$wNo}",
+                ]);
+            }
+        }
+
+        return [$schedulesMap, $frontendSessions, $initialDaySessions];
+    }
+
+    private function isPreferredGroupSession(object $candidate, object $current, array $isGabungByScheduleId): bool
+    {
+        if ((bool) $candidate->is_active !== (bool) $current->is_active) {
+            return (bool) $candidate->is_active;
+        }
+
+        $candGabung = $isGabungByScheduleId[(int) $candidate->schedule_id] ?? false;
+        $currGabung = $isGabungByScheduleId[(int) $current->schedule_id] ?? false;
+        if ($candGabung !== $currGabung) {
+            return ! $candGabung;
+        }
+
+        return (int) $candidate->schedule_id < (int) $current->schedule_id;
+    }
+
+    private function loadFrontendBookings(bool $isInternal): array
+    {
+        $allBookings = BookingDetail::with(['booking.user'])
+            ->whereIn('status', [BookingDetailStatus::PENDING, BookingDetailStatus::APPROVED])
+            ->get();
+
+        $items = [];
+        foreach ($allBookings as $b) {
+            $rawName = $b->booking->pic_name ?? $b->booking->user?->name ?? 'Peminjam';
+            $displayRequester = $isInternal ? $rawName : $this->maskRequesterName((string) $rawName);
+
+            $items[] = [
+                'key' => "bk_{$b->booking_id}_{$b->room_id}_{$b->start_time}",
+                'date' => $b->booking_date->toDateString(),
+                'room_id' => $b->room_id,
+                'start' => substr($b->start_time, 0, 5),
+                'end' => substr($b->end_time, 0, 5),
+                'is_pending' => $b->status === BookingDetailStatus::PENDING,
+                'display_requester' => $displayRequester,
+            ];
+        }
+
+        return $items;
+    }
+
+    private function maskRequesterName(string $rawName): string
+    {
+        $cleanName = preg_replace('/\s*\([^)]*\)?/', '', $rawName);
+        $words = preg_split('/\s+/u', trim((string) $cleanName), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $initials = [];
+
+        foreach ($words as $w) {
+            if (preg_match('/\p{L}/u', $w, $m)) {
+                $initials[] = mb_strtolower($m[0]);
+            }
+        }
+
+        return 'Peminjaman oleh ' . (! empty($initials) ? implode('.', $initials) : 'pemohon');
+    }
+
+    private function buildTimeSlots(): array
+    {
+        $timeSlots = [];
+        $curH = 7;
+        $curM = 0;
+
+        while ($curH < 22) {
+            $slotStart = sprintf('%02d:%02d', $curH, $curM);
+            $curM += 30;
+            if ($curM >= 60) {
+                $curM -= 60;
+                $curH++;
+            }
+            $slotEnd = sprintf('%02d:%02d', $curH, $curM);
+            $timeSlots[] = [
+                'start' => $slotStart,
+                'end' => $slotEnd,
+                'label' => "{$slotStart} - {$slotEnd}",
+            ];
+        }
+
+        return $timeSlots;
+    }
+
+    private function buildFrontendPeriods($allPeriods, array $calendarsByPeriod, array $defaultWeekByPeriod): array
+    {
+        $result = [];
+
+        foreach ($allPeriods as $p) {
+            $formattedWeeks = [];
+            foreach ($calendarsByPeriod[$p->id] ?? [] as $w) {
+                $days = [];
+                foreach ($w['days'] as $d) {
+                    $days[] = [
+                        'date' => $d['date'],
+                        'is_holiday' => (bool) ($d['is_holiday'] ?? false),
+                        'holiday_note' => $d['holiday_note'] ?? null,
+                    ];
+                }
+
+                $formattedWeeks[] = [
+                    'week_index' => $w['week_index'],
+                    'label' => $w['label'],
+                    'type' => $w['type'] instanceof WeekType ? $w['type']->value : (string) $w['type'],
+                    'start_date' => $w['start_date'],
+                    'saturday_date' => $w['saturday_date'],
+                    'days' => $days,
+                    'saturday' => [
+                        'date' => $w['saturday']['date'],
+                        'is_holiday' => (bool) ($w['saturday']['is_holiday'] ?? false),
+                        'holiday_note' => $w['saturday']['holiday_note'] ?? null,
+                    ],
+                ];
+            }
+
+            $result[] = [
+                'id' => $p->id,
+                'name' => $p->name,
+                'is_active' => (bool) $p->is_active,
+                'start_date' => $p->start_date->toDateString(),
+                'end_date' => $p->end_date->toDateString(),
+                'default_week_index' => $defaultWeekByPeriod[$p->id] ?? 1,
+                'calendar' => $formattedWeeks,
+            ];
+        }
+
+        return $result;
+    }
+
     private function buildGridRows(
         array $visibleRooms,
         array $timeSlots,
@@ -458,10 +533,12 @@ class DashboardController extends Controller
         foreach ($visibleRooms as $room) {
             $rId = $room['id'];
             $gridOccupants[$rId] = [];
+
             foreach ($timeSlots as $slotIdx => $slot) {
                 $slotStart = $slot['start'];
                 $activeSess = null;
                 $inactiveSess = null;
+
                 foreach ($daySessions as $s) {
                     if ($s['room_id'] === $rId && $s['start'] <= $slotStart && $s['end'] > $slotStart) {
                         if ($s['is_active'] && ! $activeSess) {
@@ -471,6 +548,7 @@ class DashboardController extends Controller
                         }
                     }
                 }
+
                 $bk = null;
                 foreach ($dayBookings as $b) {
                     if ($b['room_id'] === $rId && $b['start'] <= $slotStart && $b['end'] > $slotStart) {
@@ -480,13 +558,33 @@ class DashboardController extends Controller
                 }
 
                 if ($activeSess) {
-                    $gridOccupants[$rId][$slotIdx] = ['type' => 'active_session', 'key' => 'sess_' . $activeSess['schedule_id'] . '_' . $activeSess['week_no'], 'item' => $activeSess, 'inactive' => null];
+                    $gridOccupants[$rId][$slotIdx] = [
+                        'type' => 'active_session',
+                        'key' => 'sess_' . $activeSess['schedule_id'] . '_' . $activeSess['week_no'],
+                        'item' => $activeSess,
+                        'inactive' => null,
+                    ];
                 } elseif ($bk) {
-                    $gridOccupants[$rId][$slotIdx] = ['type' => 'booking', 'key' => $bk['key'], 'item' => $bk, 'inactive' => $inactiveSess];
+                    $gridOccupants[$rId][$slotIdx] = [
+                        'type' => 'booking',
+                        'key' => $bk['key'],
+                        'item' => $bk,
+                        'inactive' => $inactiveSess,
+                    ];
                 } elseif ($inactiveSess) {
-                    $gridOccupants[$rId][$slotIdx] = ['type' => 'inactive_session', 'key' => 'inactive_' . $inactiveSess['schedule_id'] . '_' . $inactiveSess['week_no'], 'item' => $inactiveSess, 'inactive' => null];
+                    $gridOccupants[$rId][$slotIdx] = [
+                        'type' => 'inactive_session',
+                        'key' => 'inactive_' . $inactiveSess['schedule_id'] . '_' . $inactiveSess['week_no'],
+                        'item' => $inactiveSess,
+                        'inactive' => null,
+                    ];
                 } else {
-                    $gridOccupants[$rId][$slotIdx] = ['type' => 'empty', 'key' => null, 'item' => null, 'inactive' => null];
+                    $gridOccupants[$rId][$slotIdx] = [
+                        'type' => 'empty',
+                        'key' => null,
+                        'item' => null,
+                        'inactive' => null,
+                    ];
                 }
             }
         }
@@ -496,6 +594,7 @@ class DashboardController extends Controller
             $rId = $room['id'];
             $cellMeta[$rId] = [];
             $slotIdx = 0;
+
             while ($slotIdx < $totalSlots) {
                 $occ = $gridOccupants[$rId][$slotIdx];
                 if ($occ['type'] === 'empty') {
@@ -519,29 +618,32 @@ class DashboardController extends Controller
         foreach ($timeSlots as $slotIdx => $slot) {
             $isBookable = ! $isSunday && ("{$targetDateStr} {$slot['start']}" >= $minBookingDatetime);
             $cells = [];
+
             foreach ($visibleRooms as $room) {
                 $meta = $cellMeta[$room['id']][$slotIdx] ?? null;
                 if (! $meta || ! $meta['render']) {
                     $cells[] = ['render' => false];
                     continue;
                 }
+
                 $occ = $meta['data'];
                 $cells[] = [
-                    'render'     => true,
-                    'rowspan'    => $meta['rowspan'],
-                    'type'       => $occ['type'],
-                    'item'       => $occ['item'],
-                    'inactive'   => $occ['inactive'],
-                    'bookable'   => $isBookable,
-                    'room_id'    => $room['id'],
+                    'render' => true,
+                    'rowspan' => $meta['rowspan'],
+                    'type' => $occ['type'],
+                    'item' => $occ['item'],
+                    'inactive' => $occ['inactive'],
+                    'bookable' => $isBookable,
+                    'room_id' => $room['id'],
                     'room_label' => $room['label'],
-                    'date'       => $targetDateStr,
+                    'date' => $targetDateStr,
                 ];
             }
+
             $rows[] = [
                 'slot_idx' => $slotIdx,
-                'label'    => $slot['label'],
-                'cells'    => $cells,
+                'label' => $slot['label'],
+                'cells' => $cells,
             ];
         }
 

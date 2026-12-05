@@ -11,7 +11,6 @@ use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Services\ScheduleSessionGenerator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -107,7 +106,7 @@ class StaffBookingRemovalAndKalabOverrideTest extends TestCase
             'end_time' => '10:00:00',
         ]);
 
-        app(ScheduleSessionGenerator::class)->generateForPeriod($this->period);
+        $this->period->generateScheduleSessions();
     }
 
     public function test_staff_bookings_routes_removed_and_return_404(): void
@@ -161,11 +160,30 @@ class StaffBookingRemovalAndKalabOverrideTest extends TestCase
 
     public function test_booking_create_form_has_h_plus_2_min_date(): void
     {
-        $hPlus2Str = now()->addDays(2)->toDateString();
+        $todayStr = now()->toDateString();
+        $hPlus2Str = now()->startOfDay()->addDays(2)->toDateString();
 
-        $resp = $this->actingAs($this->kalab)->get(route('bookings.create'));
-        $resp->assertOk();
-        $resp->assertSee('min="' . $hPlus2Str . '"', false);
+        // Internal (Kalab/Dosen) bebas batas H-2 -> min hari ini
+        $respInternal = $this->actingAs($this->kalab)->get(route('bookings.create'));
+        $respInternal->assertOk();
+        $respInternal->assertSee('min="' . $todayStr . '"', false);
+
+        // Visitor -> tetap wajib min H-2 kalender
+        $roleVisitor = Role::firstOrCreate(['name' => 'Visitor']);
+        $visitor = User::create([
+            'id' => 'V000888',
+            'name' => 'Visitor H2 Test',
+            'email' => 'visitorh2@example.com',
+            'password' => Hash::make('password123'),
+            'status' => 'active',
+            'is_active' => true,
+            'email_verified_at' => now(),
+        ]);
+        UserRole::create(['user_id' => $visitor->id, 'role_id' => $roleVisitor->id, 'period_id' => $this->period->id]);
+
+        $respVisitor = $this->actingAs($visitor)->get(route('bookings.create'));
+        $respVisitor->assertOk();
+        $respVisitor->assertSee('min="' . $hPlus2Str . '"', false);
     }
 
     public function test_approvals_index_has_no_mismatched_colspan_when_empty(): void

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Log;
 
 class User extends Authenticatable implements MustVerifyEmail
 {
@@ -103,8 +104,6 @@ class User extends Authenticatable implements MustVerifyEmail
 
     private int $cachedRoleNamesGen = -1;
 
-    private ?int $cachedRoleNamesAppHash = null;
-
     public static function flushRoleCache(): void
     {
         self::$roleCacheGeneration++;
@@ -137,16 +136,14 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
-     * Ambil daftar nama role user pada periode tertentu dengan memoization per-request.
+     * Ambil daftar nama role user pada periode tertentu (di-cache per instance & di-reset saat role berubah).
      *
      * @return array<int, string>
      */
     public function getRoleNamesForPeriod(?int $periodId = null): array
     {
-        $appHash = spl_object_id(app());
-        if ($this->cachedRoleNamesAppHash !== $appHash || $this->cachedRoleNamesGen !== self::$roleCacheGeneration) {
+        if ($this->cachedRoleNamesGen !== self::$roleCacheGeneration) {
             $this->cachedRoleNamesByPeriod = [];
-            $this->cachedRoleNamesAppHash = $appHash;
             $this->cachedRoleNamesGen = self::$roleCacheGeneration;
         }
 
@@ -213,26 +210,9 @@ class User extends Authenticatable implements MustVerifyEmail
         return $lecturerName !== '' && $myName !== '' && mb_strtolower($lecturerName) === mb_strtolower($myName);
     }
 
-    public function canManageSchedule(?Schedule $schedule, ?iterable $siblingSchedules = null): bool
+    public function canManageSchedule(?Schedule $schedule = null, ?iterable $siblingSchedules = null): bool
     {
-        if ($this->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab')) {
-            return true;
-        }
-
-        if ($schedule && $this->hasRole('Dosen', 'Kepala_Prodi')) {
-            if ($this->teachesSchedule($schedule)) {
-                return true;
-            }
-
-            $siblings = $siblingSchedules ?? $schedule->combinedSchedules();
-            foreach ($siblings as $sib) {
-                if ($sib instanceof Schedule && $this->teachesSchedule($sib)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return $this->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab');
     }
 
     /* ── Queued Auth Notifications (Non-Blocking SMTP) ── */
@@ -240,13 +220,67 @@ class User extends Authenticatable implements MustVerifyEmail
     public function sendEmailVerificationNotification(): void
     {
         $this->notify(new \App\Notifications\QueuedVerifyEmailNotification);
-        \App\Services\NotificationService::scheduleQueueWorker();
+        static::scheduleQueueWorker();
     }
 
     public function sendPasswordResetNotification($token): void
     {
         $this->notify(new \App\Notifications\QueuedResetPasswordNotification($token));
-        \App\Services\NotificationService::scheduleQueueWorker();
+        static::scheduleQueueWorker();
+    }
+
+    /**
+     * Ambil daftar user pemegang role tertentu pada periode aktif.
+     */
+    public static function activePeriodRoleHolders(string $roleName)
+    {
+        $activePeriodId = Period::activeId();
+
+        return static::whereHas('roles', function ($q) use ($roleName, $activePeriodId) {
+            $q->where('name', $roleName);
+            if ($activePeriodId) {
+                $q->where('user_role.period_id', $activePeriodId);
+            }
+        })->get();
+    }
+
+    /**
+     * Jalankan paling banyak 1 background queue worker per request HTTP setelah respons terkirim
+     * agar proses SMTP email tidak memblokir submit form / persetujuan.
+     */
+    public static function scheduleQueueWorker(): void
+    {
+        if (app()->runningUnitTests() || config('queue.default') !== 'database') {
+            return;
+        }
+
+        if (app()->bound('queue.worker_scheduled')) {
+            return;
+        }
+        app()->instance('queue.worker_scheduled', true);
+
+        app()->terminating(function () {
+            try {
+                $php = PHP_BINARY;
+                $artisan = base_path('artisan');
+                if (PHP_OS_FAMILY === 'Windows') {
+                    $desc = [
+                        0 => ['file', 'NUL', 'r'],
+                        1 => ['file', 'NUL', 'w'],
+                        2 => ['file', 'NUL', 'w'],
+                    ];
+                    $cmd = "cmd /c start \"\" /B \"{$php}\" \"{$artisan}\" queue:work database --stop-when-empty --max-time=60";
+                    $proc = @proc_open($cmd, $desc, $pipes);
+                    if (is_resource($proc)) {
+                        @proc_close($proc);
+                    }
+                } else {
+                    @exec('php "' . $artisan . '" queue:work database --stop-when-empty --max-time=60 > /dev/null 2>&1 &');
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Gagal menjalankan background queue worker: ' . $e->getMessage());
+            }
+        });
     }
 
     /* ── Visitor ID Generation ── */
@@ -260,5 +294,50 @@ class User extends Authenticatable implements MustVerifyEmail
         $next = ($last ?? 0) + 1;
 
         return 'V' . str_pad($next, 6, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Mengecek apakah akun visitor ini belum memverifikasi email dan sudah melewati batas 24 jam.
+     */
+    public function isExpiredUnverifiedVisitor(): bool
+    {
+        if ($this->isInternal()) {
+            return false;
+        }
+
+        if ($this->hasVerifiedEmail()) {
+            return false;
+        }
+
+        if ($this->created_at === null) {
+            return false;
+        }
+
+        return $this->created_at->lte(now()->subHours(24));
+    }
+
+    /**
+     * Menghapus permanen akun visitor yang belum memverifikasi email melewati batas waktu 24 jam.
+     */
+    public static function purgeExpiredUnverifiedVisitors(): int
+    {
+        $expiredIds = static::query()
+            ->whereNull('email_verified_at')
+            ->where('created_at', '<=', now()->subHours(24))
+            ->whereDoesntHave('bookings')
+            ->whereDoesntHave('schedules')
+            ->whereDoesntHave('userRoles', function ($q) {
+                $q->whereHas('role', fn ($rq) => $rq->where('name', '!=', 'Visitor'));
+            })
+            ->pluck('id')
+            ->all();
+
+        if (empty($expiredIds)) {
+            return 0;
+        }
+
+        UserRole::whereIn('user_id', $expiredIds)->delete();
+
+        return static::whereIn('id', $expiredIds)->delete();
     }
 }

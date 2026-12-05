@@ -19,6 +19,7 @@ class BookingAttachment extends Model
     protected $fillable = [
         'booking_id',
         'original_name',
+        'stored_path',
         'created_at',
     ];
 
@@ -58,10 +59,14 @@ class BookingAttachment extends Model
     }
 
     /**
-     * Path fisik file lampiran di storage/app/booking_attachments/{booking_id}/{original_name}.
+     * Path fisik file lampiran di storage (prioritaskan stored_path unik dari store(), fallback ke path legacy).
      */
     public function getPathAttribute(): string
     {
+        if (! empty($this->attributes['stored_path'])) {
+            return $this->attributes['stored_path'];
+        }
+
         return "booking_attachments/{$this->booking_id}/{$this->original_name}";
     }
 

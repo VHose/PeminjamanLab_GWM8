@@ -70,15 +70,16 @@ Route::middleware('auth')->group(function () {
     Route::get('/bookings/{booking}/attachments/{attachment}', [BookingController::class, 'showAttachment'])->name('bookings.attachments.show');
     Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])->name('bookings.cancel');
 
-    // Staf_Lab, Kepala_Lab, Admin: Persetujuan Pendaftaran Akun Visitor
+    // Staf_Lab, Kepala_Lab, Admin: Kelola Pengguna & Persetujuan Pendaftaran Akun Visitor (Tab Terpadu)
     Route::middleware('role:Staf_Lab,Kepala_Lab,Admin')->prefix('admin')->group(function () {
+        Route::get('/users', [AdminUserController::class, 'index'])->name('admin.users.index');
         Route::get('/visitor-approvals', [VisitorApprovalController::class, 'index'])->name('admin.visitor-approvals.index');
         Route::post('/visitor-approvals/{user}/approve', [VisitorApprovalController::class, 'approve'])->name('admin.visitor-approvals.approve');
         Route::post('/visitor-approvals/{user}/reject', [VisitorApprovalController::class, 'reject'])->name('admin.visitor-approvals.reject');
     });
 
-    // Toggle Aktif/Libur & Pindah Jadwal Sesi Pertemuan Kuliah (Admin, Kalab, Staf Lab, serta Dosen pengajar mata kuliah terkait)
-    Route::middleware('role:Staf_Lab,Kepala_Lab,Admin,Dosen,Kepala_Prodi')->prefix('admin')->group(function () {
+    // Toggle Aktif/Libur & Pindah Jadwal Sesi Pertemuan Kuliah (Hanya Admin, Kalab, dan Staf Lab)
+    Route::middleware('role:Staf_Lab,Kepala_Lab,Admin')->prefix('admin')->group(function () {
         Route::post('/schedule-sessions/{scheduleId}/{weekNo}/toggle', [ScheduleSessionController::class, 'toggle'])->name('admin.schedule-sessions.toggle');
         Route::patch('/schedule-sessions/{scheduleId}/{weekNo}', [ScheduleSessionController::class, 'update'])->name('admin.schedule-sessions.update');
     });
@@ -97,13 +98,13 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:Kepala_Prodi,Kepala_Lab')->group(function () {
         Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
         Route::post('/approvals/booking/{booking}/kaprodi', [ApprovalController::class, 'decideKaprodi'])->name('approvals.decideKaprodi');
+        Route::post('/approvals/booking/{booking}/kalab', [ApprovalController::class, 'decideKalab'])->name('approvals.decideKalab');
         Route::post('/approvals/detail/{detail}/kalab', [ApprovalController::class, 'decideKalabDetail'])->name('approvals.decideKalabDetail');
     });
 
     // Kepala Lab & Admin: Kelola Pengguna, Peran, Jadwal, dan Sesi Pertemuan
     Route::middleware('role:Kepala_Lab,Admin')->prefix('admin')->group(function () {
-        // Kelola Pengguna & Peran (Unified Menu)
-        Route::get('/users', [AdminUserController::class, 'index'])->name('admin.users.index');
+        // Aksi Kelola Pengguna & Peran (halaman utama GET /users dibuka di atas dengan kontrol tab per role)
         Route::post('/users', [AdminUserController::class, 'store'])->name('admin.users.store');
         Route::post('/users/{user}/reset-password', [AdminUserController::class, 'resetPassword'])->name('admin.users.resetPassword');
         Route::post('/users/{user}/toggle', [AdminUserController::class, 'toggleActive'])->name('admin.users.toggle');

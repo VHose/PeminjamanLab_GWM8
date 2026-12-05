@@ -38,17 +38,22 @@ class ScheduleImportController extends Controller
         try {
             Excel::import($import, $request->file('file'));
 
+            $skippedInactive = $import->getSkippedInactiveCourses();
+            $inactiveNote = ! empty($skippedInactive)
+                ? ' Melewati mata kuliah nonaktif: ' . implode(', ', $skippedInactive) . '.'
+                : '';
+
             ActivityLog::record(
                 $request->user()->id,
                 'import',
                 'schedule',
                 (string) $period->id,
-                "Import jadwal kuliah untuk periode {$period->name}. Berhasil: {$import->getImportedCount()} jadwal lab.",
+                "Import jadwal kuliah untuk periode {$period->name}. Berhasil: {$import->getImportedCount()} jadwal lab.{$inactiveNote}",
                 $request->ip()
             );
 
             return redirect()->route('admin.schedules.import')
-                ->with('success', "Jadwal berhasil diimport! Sebanyak {$import->getImportedCount()} jadwal perkuliahan Lab GWM Lt. 8 telah dimasukkan dan sesi mingguan berhasil digenerate otomatis.");
+                ->with('success', "Jadwal berhasil diimport! Sebanyak {$import->getImportedCount()} jadwal perkuliahan Lab GWM Lt. 8 telah dimasukkan dan sesi mingguan berhasil digenerate otomatis.{$inactiveNote}");
         } catch (\Throwable $e) {
             return back()->withInput()->with('error', 'Gagal memproses file: ' . $e->getMessage());
         }
