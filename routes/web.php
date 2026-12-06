@@ -87,6 +87,7 @@ Route::middleware('auth')->group(function () {
     // Admin, Kepala_Lab, Staf_Lab, Kepala_Prodi: CRUD Jadwal Kelas Reguler (Section)
     Route::middleware('role:Admin,Kepala_Lab,Staf_Lab,Kepala_Prodi')->group(function () {
         Route::resource('sections', SectionController::class)->except('show');
+        Route::post('sections/{section}/toggle', [SectionController::class, 'toggle'])->name('sections.toggle');
     });
 
     // Log Aktivitas
@@ -141,6 +142,7 @@ Route::middleware('auth')->group(function () {
         Route::delete('/periods/{period}/holidays/{startDate}', [PeriodHolidayController::class, 'destroy'])->name('admin.holidays.destroy');
 
         // Master Data CRUD
+        Route::get('master', fn () => redirect()->route('master.index', 'rooms'))->name('master.root');
         Route::get('master/{type}', [MasterController::class, 'index'])->name('master.index');
         Route::get('master/{type}/create', [MasterController::class, 'create'])->name('master.create');
         Route::post('master/{type}', [MasterController::class, 'store'])->name('master.store');

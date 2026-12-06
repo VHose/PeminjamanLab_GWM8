@@ -245,28 +245,9 @@
                             </li>
 
                             <li class="nav-item">
-                                <a class="nav-link text-white dropdown-toggle {{ request()->routeIs('master.*') ? 'active' : '' }}" href="#masterSubmenu" data-bs-toggle="collapse" role="button" aria-expanded="{{ request()->routeIs('master.*') ? 'true' : 'false' }}">
+                                <a class="nav-link {{ request()->routeIs('master.*') ? 'active' : '' }}" href="{{ route('master.index', 'rooms') }}">
                                     Master Data
                                 </a>
-                                <div class="collapse {{ request()->routeIs('master.*') ? 'show' : '' }} ps-3" id="masterSubmenu">
-                                    <ul class="nav flex-column">
-                                        <li>
-                                            <a class="nav-link {{ request()->is('master/rooms*') ? 'active' : '' }}" href="{{ route('master.index', 'rooms') }}">
-                                                Ruangan Lab
-                                            </a>
-                                        </li>
-                                        <li>
-                                            <a class="nav-link {{ request()->is('master/courses*') ? 'active' : '' }}" href="{{ route('master.index', 'courses') }}">
-                                                Mata Kuliah
-                                            </a>
-                                        </li>
-                                        <li>
-                                            <a class="nav-link {{ request()->is('master/study-programs*') ? 'active' : '' }}" href="{{ route('master.index', 'study-programs') }}">
-                                                Program Studi
-                                            </a>
-                                        </li>
-                                    </ul>
-                                </div>
                             </li>
                         @endif
 

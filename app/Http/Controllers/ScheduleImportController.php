@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Imports\ScheduleImport;
 use App\Models\ActivityLog;
 use App\Models\Period;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -20,7 +21,7 @@ class ScheduleImportController extends Controller
         return view('admin.schedules.import', compact('allPeriods', 'activePeriod'));
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
         $request->validate([
             'period_id' => ['required', 'exists:period,id'],
@@ -38,24 +39,48 @@ class ScheduleImportController extends Controller
         try {
             Excel::import($import, $request->file('file'));
 
+            $importedCount = $import->getImportedCount();
             $skippedInactive = $import->getSkippedInactiveCourses();
             $inactiveNote = ! empty($skippedInactive)
                 ? ' Melewati mata kuliah nonaktif: ' . implode(', ', $skippedInactive) . '.'
                 : '';
+
+            $successMessage = "Jadwal berhasil diimport! Sebanyak {$importedCount} jadwal perkuliahan Lab GWM Lt. 8 telah dimasukkan dan sesi mingguan berhasil digenerate otomatis.{$inactiveNote}";
 
             ActivityLog::record(
                 $request->user()->id,
                 'import',
                 'schedule',
                 (string) $period->id,
-                "Import jadwal kuliah untuk periode {$period->name}. Berhasil: {$import->getImportedCount()} jadwal lab.{$inactiveNote}",
+                "Import jadwal kuliah untuk periode {$period->name}. Berhasil: {$importedCount} jadwal lab.{$inactiveNote}",
                 $request->ip()
             );
 
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'status' => 'success',
+                    'message' => $successMessage,
+                    'period_name' => $period->name,
+                    'imported_count' => $importedCount,
+                    'skipped_inactive' => $skippedInactive,
+                    'completed_at' => now()->format('d/m/Y H:i:s') . ' WIB',
+                ]);
+            }
+
             return redirect()->route('admin.schedules.import')
-                ->with('success', "Jadwal berhasil diimport! Sebanyak {$import->getImportedCount()} jadwal perkuliahan Lab GWM Lt. 8 telah dimasukkan dan sesi mingguan berhasil digenerate otomatis.{$inactiveNote}");
+                ->with('success', $successMessage);
         } catch (\Throwable $e) {
-            return back()->withInput()->with('error', 'Gagal memproses file: ' . $e->getMessage());
+            $errorMessage = 'Gagal memproses file: ' . $e->getMessage();
+
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => $errorMessage,
+                    'completed_at' => now()->format('d/m/Y H:i:s') . ' WIB',
+                ], 422);
+            }
+
+            return back()->withInput()->with('error', $errorMessage);
         }
     }
 }

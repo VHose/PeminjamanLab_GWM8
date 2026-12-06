@@ -21,6 +21,8 @@ class Section extends Schedule
         'room_id',
         'start_time',
         'end_time',
+        'notes',
+        'sks',
     ];
 
     public function setLecturerNikAttribute($value): void

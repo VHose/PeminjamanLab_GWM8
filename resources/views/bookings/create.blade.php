@@ -3,11 +3,8 @@
 @section('content')
 <div class="row justify-content-center">
     <div class="col-lg-10">
-        <div class="d-flex justify-content-between align-items-center mb-4">
-            <div>
-                <h1 class="h3 fw-bold mb-1">Form Pengajuan Peminjaman Ruangan</h1>
-            </div>
-            <a class="btn btn-outline-secondary" href="{{ route('bookings.index') }}">Kembali</a>
+        <div class="mb-4">
+            <h1 class="h3 fw-bold mb-1">Form Pengajuan Peminjaman Ruangan</h1>
         </div>
 
         <form method="post" action="{{ route('bookings.store') }}" id="bookingForm" enctype="multipart/form-data">

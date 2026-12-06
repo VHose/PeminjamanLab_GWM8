@@ -35,35 +35,49 @@ class MasterController extends Controller
         ],
     ];
 
-    public function index(string $type, Request $request): View
+    public function index(string $type = 'rooms', Request $request): View
     {
         $config = $this->config($type);
+        $activeTab = $type;
         $search = $request->input('search');
         $prodiFilter = $request->input('study_program_id');
+        $configs = self::CONFIG;
 
-        $query = $config['model']::query();
+        $roomsQuery = Room::query();
+        $coursesQuery = Course::with('studyProgram');
+        $studyProgramsQuery = StudyProgram::query();
 
-        if ($type === 'courses') {
-            $query->with('studyProgram');
-            if ($prodiFilter) {
-                $query->where('study_program_id', $prodiFilter);
+        if ($search) {
+            if ($type === 'rooms') {
+                $roomsQuery->where(fn ($q) => $q->where('id', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"));
+            } elseif ($type === 'courses') {
+                $coursesQuery->where(function ($q) use ($search) {
+                    $q->where('id', 'like', "%{$search}%")
+                        ->orWhere('name', 'like', "%{$search}%")
+                        ->orWhereHas('studyProgram', fn ($sp) => $sp->where('name', 'like', "%{$search}%"));
+                });
+            } elseif ($type === 'study-programs') {
+                $studyProgramsQuery->where(fn ($q) => $q->where('id', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"));
             }
         }
 
-        if ($search) {
-            $query->where(function ($q) use ($search, $type) {
-                $q->where('id', 'like', "%{$search}%")
-                  ->orWhere('name', 'like', "%{$search}%");
-                if ($type === 'courses') {
-                    $q->orWhereHas('studyProgram', fn ($sp) => $sp->where('name', 'like', "%{$search}%"));
-                }
-            });
-        }
+        $rooms = $roomsQuery->orderBy('id')->get();
+        $courses = $coursesQuery->orderBy('id')->get();
+        $studyPrograms = $studyProgramsQuery->orderBy('id')->get();
+        $activeStudyPrograms = StudyProgram::where('is_active', true)->orderBy('id')->get();
 
-        $records = $query->orderBy('id')->get();
-        $studyPrograms = StudyProgram::where('is_active', true)->orderBy('id')->get();
-
-        return view('master.index', compact('type', 'config', 'records', 'studyPrograms', 'prodiFilter', 'search'));
+        return view('master.index', compact(
+            'type',
+            'activeTab',
+            'config',
+            'configs',
+            'rooms',
+            'courses',
+            'studyPrograms',
+            'activeStudyPrograms',
+            'prodiFilter',
+            'search'
+        ));
     }
 
     public function create(string $type): View

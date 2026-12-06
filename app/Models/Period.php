@@ -377,15 +377,17 @@ class Period extends Model
                     continue;
                 }
 
+                $isSchedDeactivated = $schedule->isDeactivated();
+
                 $batch[] = [
                     'schedule_id' => $schedule->id,
                     'week_no' => $meetingNo,
                     'session_date' => $dayInfo['date'],
-                    'is_active' => ! $dayInfo['is_holiday'],
+                    'is_active' => $isSchedDeactivated ? false : ! $dayInfo['is_holiday'],
                     'room_id' => $schedule->room_id,
                     'start_time' => $schedule->start_time,
                     'end_time' => $schedule->end_time,
-                    'note' => $dayInfo['holiday_note'],
+                    'note' => $isSchedDeactivated ? Schedule::DEACTIVATED_NOTE : $dayInfo['holiday_note'],
                     'created_at' => now(),
                     'updated_at' => now(),
                 ];

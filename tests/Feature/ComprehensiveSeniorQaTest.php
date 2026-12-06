@@ -874,7 +874,15 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertDontSee('Centang peran yang dimiliki pengguna ini untuk periode')
             ->assertSee('targets: [3, 4, 5, 6]', false);
 
-        // 5. Master Mata Kuliah: ada filter Program Studi & Status, tanpa 'Filter Prodi:' sejajar judul
+        // 5. Master Data: tab terpadu Ruangan Lab, Mata Kuliah & Program Studi + single sidebar link
+        $roomsPage = $this->actingAs($this->admin)->get(route('master.index', 'rooms'));
+        $roomsPage->assertOk()
+            ->assertSee('id="masterTabs"', false)
+            ->assertSee('id="masterRoomsTable"', false)
+            ->assertSee('id="masterCoursesTable"', false)
+            ->assertSee('id="masterStudyProgramsTable"', false)
+            ->assertDontSee('id="masterSubmenu"', false);
+
         $coursesPage = $this->actingAs($this->admin)->get(route('master.index', 'courses'));
         $coursesPage->assertOk()
             ->assertSee('id="courseProdiFilter"', false)
@@ -921,9 +929,12 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertOk()
             ->assertSee('Jadwal Kelas Reguler')
             ->assertSee('id="sectionPeriodFilter"', false)
+            ->assertSee('id="sectionStatusFilter"', false)
             ->assertSee('id="sectionDayFilter"', false)
             ->assertSee('id="sectionRoomFilter"', false)
-            ->assertSee('targets: [0, 1, 2, 4, 5, 6, 7, 8]', false);
+            ->assertDontSee('<th>Periode</th>', false)
+            ->assertDontSee('Semua Periode')
+            ->assertSee('targets: [0, 1, 3, 4, 5, 6, 7, 8]', false);
         $this->actingAs($this->dosen)->get(route('home'))
             ->assertOk()
             ->assertDontSee(route('sections.index'));
@@ -987,8 +998,25 @@ class ComprehensiveSeniorQaTest extends TestCase
             'class_code' => 'B',
         ]);
 
+        // Jadwal aktif harus dinonaktifkan dulu sebelum boleh dihapus permanen
         $this->actingAs($this->kalab)->delete(route('sections.destroy', $section))
-            ->assertRedirect();
+            ->assertRedirect()
+            ->assertSessionHas('error');
+        $this->assertDatabaseHas('schedule', ['id' => $section->id]);
+
+        // Nonaktifkan memberi catatan "Kelas dinonaktifkan" pada jadwal & sesi
+        $this->actingAs($this->kalab)->post(route('sections.toggle', $section))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertDatabaseHas('schedule', [
+            'id' => $section->id,
+            'notes' => \App\Models\Schedule::DEACTIVATED_NOTE,
+        ]);
+
+        // Setelah nonaktif, baru dapat dihapus permanen
+        $this->actingAs($this->kalab)->delete(route('sections.destroy', $section))
+            ->assertRedirect()
+            ->assertSessionHas('success');
         $this->assertDatabaseMissing('schedule', ['id' => $section->id]);
     }
 
@@ -1192,5 +1220,168 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertSee('Dasar Pemrograman Lanjut (Teori)')
             ->assertSee('Dasar Pemrograman Lanjut (Praktikum)')
             ->assertSee('Grafika Komputer (Teori) (Gabung IN253 (T) kelas A)');
+    }
+
+    public function test_timezone_wib_no_back_button_on_booking_create_and_no_sunday_wording_on_grid(): void
+    {
+        $this->assertSame('Asia/Jakarta', config('app.timezone'));
+
+        // Form pengajuan peminjaman ruangan tidak memiliki tombol Kembali
+        $createResp = $this->actingAs($this->kaprodi)->get(route('bookings.create'));
+        $createResp->assertOk()
+            ->assertSee('Form Pengajuan Peminjaman Ruangan')
+            ->assertDontSee('>Kembali</a>', false);
+
+        // Pada hari Sabtu jam 16:25 WIB, Internal terblokir hingga jam sekarang (bukan jam 09:25 UTC) dan tanpa kata 'hari Minggu'
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-05 16:25:00', 'Asia/Jakarta'));
+
+        $gridResp = $this->actingAs($this->kaprodi)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 12,
+            'day' => 6,
+        ]));
+        $gridResp->assertOk()
+            ->assertSee('Tidak dapat dipinjam (waktu telah lewat)')
+            ->assertDontSee('hari Minggu');
+
+        preg_match('/JSON\.parse\(atob\("([^"]+)"\)\)/', $gridResp->getContent(), $matches);
+        $payload = json_decode(base64_decode($matches[1]), true);
+        $this->assertSame('2026-12-05 16:25', $payload['min_booking_datetime']);
+
+        \Carbon\Carbon::setTestNow();
+    }
+
+    public function test_section_deactivate_first_workflow_period_filter_and_master_data_tabs(): void
+    {
+        $sp = \App\Models\StudyProgram::firstOrCreate(
+            ['id' => 'IF'],
+            ['name' => 'Teknik Informatika', 'is_active' => true]
+        );
+        $course = \App\Models\Course::firstOrCreate(
+            ['id' => 'IF399'],
+            ['name' => 'Pengujian Perangkat Lunak', 'study_program_id' => $sp->id, 'is_active' => true]
+        );
+        $courseId = $course->id;
+        $roomId = 'ADV1';
+
+        $this->actingAs($this->kalab)->post(route('sections.store'), [
+            'period_id' => $this->period->id,
+            'course_id' => $courseId,
+            'lecturer_nik' => $this->dosen->id,
+            'class_code' => 'Z',
+            'schedule_type' => 0,
+            'day_of_week' => 3,
+            'room_id' => $roomId,
+            'start_time' => '13:00',
+            'end_time' => '15:00',
+        ])->assertRedirect(route('sections.index'));
+
+        $section = \App\Models\Schedule::where('period_id', $this->period->id)
+            ->where('course_id', $courseId)
+            ->where('class_code', 'Z')
+            ->firstOrFail();
+
+        $sessionsCount = \App\Models\ScheduleSession::where('schedule_id', $section->id)->count();
+        $this->assertGreaterThan(0, $sessionsCount);
+
+        // Tidak boleh langsung delete sebelum dinonaktifkan
+        $this->actingAs($this->kalab)->delete(route('sections.destroy', $section))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        // Nonaktifkan dari Jadwal Kelas Reguler -> note 'Kelas dinonaktifkan' pada jadwal & semua sesi
+        $this->actingAs($this->kalab)->post(route('sections.toggle', $section))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('schedule', [
+            'id' => $section->id,
+            'notes' => \App\Models\Schedule::DEACTIVATED_NOTE,
+        ]);
+
+        $deactivatedCount = \App\Models\ScheduleSession::where('schedule_id', $section->id)
+            ->where('is_active', false)
+            ->where('note', \App\Models\Schedule::DEACTIVATED_NOTE)
+            ->count();
+        $this->assertSame($sessionsCount, $deactivatedCount);
+
+        // Tampilan jadwal menampilkan note 'Kelas dinonaktifkan' dan /sections menampilkan tombol Hapus Permanen
+        $firstSess = \App\Models\ScheduleSession::where('schedule_id', $section->id)->orderBy('session_date')->firstOrFail();
+        $weekRow = collect($this->period->weekCalendar())->firstWhere('meeting_no', $firstSess->week_no);
+        $this->actingAs($this->kalab)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => $weekRow['week_index'],
+            'day' => $firstSess->session_date->dayOfWeekIso,
+        ]))->assertOk()->assertSee('Kelas dinonaktifkan');
+
+        $sectionsResp = $this->actingAs($this->kalab)->get(route('sections.index'));
+        $sectionsResp->assertOk()
+            ->assertSee('title="Hapus Permanen"', false)
+            ->assertSee('data-default="' . $this->period->id . '"', false)
+            ->assertDontSee('<th>Periode</th>', false)
+            ->assertDontSee('Semua Periode');
+
+        // Aktifkan kembali memulihkan jadwal & sesi non-libur
+        $this->actingAs($this->kalab)->post(route('sections.toggle', $section))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertDatabaseHas('schedule', [
+            'id' => $section->id,
+            'notes' => null,
+        ]);
+        $this->assertTrue($firstSess->fresh()->is_active);
+        $this->assertNull($firstSess->fresh()->note);
+
+        // Master Data: /master redirect ke rooms tab, /master/study-programs mengaktifkan tab Program Studi
+        $this->actingAs($this->admin)->get(route('master.root'))
+            ->assertRedirect(route('master.index', 'rooms'));
+
+        $this->actingAs($this->admin)->get(route('master.index', 'study-programs'))
+            ->assertOk()
+            ->assertSee('id="masterTabs"', false)
+            ->assertSee('tab-pane fade show active" id="pane-study-programs"', false);
+    }
+
+    public function test_sections_state_persistence_and_import_completion_notification_json(): void
+    {
+        // Halaman Jadwal Kelas Reguler menyimpan search, filter, & halaman di sessionStorage saat Ubah/Nonaktifkan
+        $this->actingAs($this->kalab)->get(route('sections.index'))
+            ->assertOk()
+            ->assertSee('sections_ui_state_v1')
+            ->assertSee('sections_restore_state_v1')
+            ->assertSee('table.search(savedState.search)', false);
+
+        // Halaman Import memuat banner notifikasi persisten & request Accept: application/json
+        $this->actingAs($this->admin)->get(route('admin.schedules.import'))
+            ->assertOk()
+            ->assertSee('id="importResultAlert"', false)
+            ->assertSee("'Accept', 'application/json'", false)
+            ->assertSee('showAppToast(msg, \'success\', 0)', false);
+
+        // Upload CSV via AJAX JSON mengembalikan respons 200 JSON lengkap (tidak tertelan redirect 302)
+        $csvContent = implode("\n", [
+            'SEMESTER,KODE MK,MATA KULIAH,NIK,DOSEN,KODE KELAS,HARI,JAM AWAL,JAM AKHIR,RUANG',
+            '1,IN298,Struktur Data Lanjut,720140,"Dosen Uji Import",A,Senin,10.00,12.00,Lab ADV 1',
+        ]);
+        $csvFile = UploadedFile::fake()->createWithContent('import_notif.csv', $csvContent);
+
+        $jsonResp = $this->actingAs($this->admin)->postJson(route('admin.schedules.import.store'), [
+            'period_id' => $this->period->id,
+            'file' => $csvFile,
+        ]);
+
+        $jsonResp->assertOk()
+            ->assertJson([
+                'status' => 'success',
+                'period_name' => $this->period->name,
+                'imported_count' => 1,
+            ])
+            ->assertJsonStructure(['status', 'message', 'period_name', 'imported_count', 'skipped_inactive', 'completed_at']);
+
+        // Validasi gagal via JSON tetap mengembalikan 422 JSON dengan pesan error jelas
+        $this->actingAs($this->admin)->postJson(route('admin.schedules.import.store'), [
+            'period_id' => $this->period->id,
+        ])->assertStatus(422)
+          ->assertJsonValidationErrors(['file']);
     }
 }

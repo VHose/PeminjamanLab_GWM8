@@ -237,7 +237,7 @@
                                     data-slot-idx="{{ $row['slot_idx'] }}"
                                     title="Klik atau geser untuk memblok waktu peminjaman di {{ $cell['room_label'] }}"></td>
                             @else
-                                <td class="col-room unbookable-slot p-0" data-bookable="0" title="{{ $isInternal ? 'Tidak dapat dipinjam (waktu telah lewat atau hari Minggu)' : 'Tidak dapat dipinjam (minimal pengajuan H-2 atau hari Minggu)' }}"></td>
+                                <td class="col-room unbookable-slot p-0" data-bookable="0" title="{{ $isInternal ? 'Tidak dapat dipinjam (waktu telah lewat)' : 'Tidak dapat dipinjam (minimal pengajuan H-2)' }}"></td>
                             @endif
                         @endforeach
                     </tr>
@@ -765,7 +765,7 @@ $(document).ready(function () {
 
                 return isBookable
                     ? `<td class="col-room empty-slot bg-white p-0" data-bookable="${bookableFlag}" data-room-id="${escapeHtml(room.id)}" data-date="${escapeHtml(targetDateStr)}" data-slot-idx="${slotIdx}" title="Klik atau geser untuk memblok waktu peminjaman di ${escapeHtml(room.label)}"></td>`
-                    : `<td class="col-room unbookable-slot p-0" data-bookable="0" title="${scheduleData.is_internal ? 'Tidak dapat dipinjam (waktu telah lewat atau hari Minggu)' : 'Tidak dapat dipinjam (minimal pengajuan H-2 atau hari Minggu)'}"></td>`;
+                    : `<td class="col-room unbookable-slot p-0" data-bookable="0" title="${scheduleData.is_internal ? 'Tidak dapat dipinjam (waktu telah lewat)' : 'Tidak dapat dipinjam (minimal pengajuan H-2)'}"></td>`;
             }).join('');
 
             return `<tr><td class="col-jam table-light fw-bold text-secondary py-2" style="font-size: 0.78rem; white-space: nowrap;">${escapeHtml(slot.label)}</td>${cellsHtml}</tr>`;
@@ -869,7 +869,7 @@ $(document).ready(function () {
                 lastUnbookableNoticeAt = nowMs;
                 window.showAppToast(
                     scheduleData.is_internal
-                        ? 'Jadwal ini tidak dapat dipinjam (waktu kegiatan sudah terlewat atau laboratorium tutup pada hari Minggu).'
+                        ? 'Jadwal ini tidak dapat dipinjam karena waktu kegiatan sudah terlewat.'
                         : 'Jadwal ini tidak dapat dipinjam. Pengajuan peminjaman oleh visitor wajib minimal H-2 sebelum tanggal kegiatan.',
                     'warning'
                 );

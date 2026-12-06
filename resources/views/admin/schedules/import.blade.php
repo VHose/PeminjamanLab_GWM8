@@ -10,6 +10,27 @@
             <a href="{{ route('home') }}" class="btn btn-outline-secondary btn-sm">Lihat Jadwal</a>
         </div>
 
+        <div id="importResultAlert"
+             class="alert {{ session('error') ? 'alert-danger' : 'alert-success' }} alert-dismissible fade show shadow-sm mb-4 {{ (session('success') || session('error')) ? '' : 'd-none' }}"
+             role="alert">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+                <div>
+                    <div class="fw-bold mb-1" id="importResultTitle">
+                        {{ session('error') ? 'Import Jadwal Gagal' : 'Import Jadwal Selesai!' }}
+                    </div>
+                    <div id="importResultMessage">{{ session('error') ?? session('success') }}</div>
+                    <div class="small text-muted mt-1 {{ session('success') || session('error') ? '' : 'd-none' }}" id="importResultTime">
+                        Selesai diproses pukul {{ now()->format('d/m/Y H:i:s') }} WIB
+                    </div>
+                    <div class="mt-2 d-flex flex-wrap gap-2 {{ session('success') ? '' : 'd-none' }}" id="importResultActions">
+                        <a href="{{ route('home') }}" class="btn btn-sm btn-success">Lihat Jadwal Lab</a>
+                        <a href="{{ route('sections.index') }}" class="btn btn-sm btn-outline-success">Lihat Jadwal Kelas Reguler</a>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" id="btnCloseImportAlert" aria-label="Tutup"></button>
+            </div>
+        </div>
+
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-body p-4">
                 <form id="formImportSchedule" method="post" action="{{ route('admin.schedules.import.store') }}" enctype="multipart/form-data">
@@ -79,6 +100,9 @@
     </div>
 </div>
 
+@endsection
+
+@push('scripts')
 <script>
     document.addEventListener('DOMContentLoaded', function() {
         const form = document.getElementById('formImportSchedule');
@@ -91,98 +115,199 @@
         const progressPercentage = document.getElementById('progressPercentage');
         const progressDetailText = document.getElementById('progressDetailText');
 
-        if (form) {
-            form.addEventListener('submit', function(e) {
-                // Gunakan XMLHttpRequest agar ada real upload progress bar sebelum submit
-                e.preventDefault();
+        const resultAlert = document.getElementById('importResultAlert');
+        const resultTitle = document.getElementById('importResultTitle');
+        const resultMessage = document.getElementById('importResultMessage');
+        const resultTime = document.getElementById('importResultTime');
+        const resultActions = document.getElementById('importResultActions');
+        const btnCloseAlert = document.getElementById('btnCloseImportAlert');
+        const defaultPageTitle = document.title;
 
-                const fileInput = form.querySelector('input[type="file"]');
-                if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
-                    if (typeof window.showAppToast === 'function') {
-                        window.showAppToast('Silakan pilih file Excel / CSV terlebih dahulu.', 'warning');
+        function resetButtonState() {
+            btn.disabled = false;
+            btnText.classList.remove('d-none');
+            btnLoading.classList.add('d-none');
+        }
+
+        function showResultBanner(isSuccess, titleText, messageText, timeText) {
+            if (!resultAlert) return;
+            resultAlert.classList.remove('d-none', 'alert-success', 'alert-danger');
+            resultAlert.classList.add(isSuccess ? 'alert-success' : 'alert-danger');
+            resultTitle.textContent = titleText;
+            resultMessage.textContent = messageText;
+
+            if (timeText) {
+                resultTime.textContent = 'Selesai diproses pada ' + timeText;
+                resultTime.classList.remove('d-none');
+            } else {
+                resultTime.textContent = '';
+                resultTime.classList.add('d-none');
+            }
+
+            if (resultActions) {
+                resultActions.classList.toggle('d-none', !isSuccess);
+            }
+            resultAlert.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        if (btnCloseAlert && resultAlert) {
+            btnCloseAlert.addEventListener('click', function() {
+                resultAlert.classList.add('d-none');
+            });
+        }
+
+        if (!form) {
+            return;
+        }
+
+        form.addEventListener('submit', function(e) {
+            e.preventDefault();
+
+            const fileInput = form.querySelector('input[type="file"]');
+            if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+                if (typeof window.showAppToast === 'function') {
+                    window.showAppToast('Silakan pilih file Excel / CSV terlebih dahulu.', 'warning');
+                }
+                return;
+            }
+
+            if (resultAlert) {
+                resultAlert.classList.add('d-none');
+            }
+
+            btn.disabled = true;
+            btnText.classList.add('d-none');
+            btnLoading.classList.remove('d-none');
+
+            progressContainer.classList.remove('d-none');
+            progressBar.classList.remove('bg-success', 'bg-danger');
+            progressBar.classList.add('progress-bar-animated', 'bg-primary');
+            progressBar.style.width = '0%';
+            progressBar.setAttribute('aria-valuenow', '0');
+            progressPercentage.textContent = '0%';
+            progressStatusText.className = 'small fw-bold text-primary';
+            progressStatusText.textContent = 'Mengunggah file...';
+            progressDetailText.textContent = 'Mohon tunggu, file sedang dikirim ke server...';
+            document.title = 'Mengimport Jadwal... - ' + defaultPageTitle;
+
+            const formData = new FormData(form);
+            const xhr = new XMLHttpRequest();
+            let progressInterval = null;
+
+            function stopProgressInterval() {
+                if (progressInterval !== null) {
+                    clearInterval(progressInterval);
+                    progressInterval = null;
+                }
+            }
+
+            xhr.open('POST', form.action, true);
+            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+            xhr.setRequestHeader('Accept', 'application/json');
+
+            xhr.upload.onprogress = function(event) {
+                if (event.lengthComputable) {
+                    const percent = Math.round((event.loaded / event.total) * 60);
+                    progressBar.style.width = percent + '%';
+                    progressBar.setAttribute('aria-valuenow', String(percent));
+                    progressPercentage.textContent = percent + '%';
+                }
+            };
+
+            xhr.upload.onload = function() {
+                progressStatusText.textContent = 'Menguraikan Excel & Generate Sesi Mingguan...';
+                progressDetailText.textContent = 'Menyimpan jadwal induk dan menghitung kalender semester. Proses ini mungkin memakan beberapa detik...';
+                progressBar.style.width = '75%';
+                progressBar.setAttribute('aria-valuenow', '75');
+                progressPercentage.textContent = '75%';
+
+                let currentPercent = 75;
+                progressInterval = setInterval(function() {
+                    if (currentPercent < 95) {
+                        currentPercent += 2;
+                        progressBar.style.width = currentPercent + '%';
+                        progressBar.setAttribute('aria-valuenow', String(currentPercent));
+                        progressPercentage.textContent = currentPercent + '%';
                     }
+                }, 600);
+            };
+
+            xhr.onerror = function() {
+                stopProgressInterval();
+                resetButtonState();
+                progressBar.classList.remove('progress-bar-animated', 'bg-primary');
+                progressBar.classList.add('bg-danger');
+                progressStatusText.className = 'small fw-bold text-danger';
+                progressStatusText.textContent = 'Koneksi Terputus';
+                progressDetailText.textContent = 'Gagal terhubung ke server saat mengunggah file.';
+                document.title = '[Gagal] ' + defaultPageTitle;
+                showResultBanner(false, 'Import Jadwal Gagal', 'Koneksi ke server terputus saat mengimport jadwal. Silakan coba lagi.');
+                if (typeof window.showAppToast === 'function') {
+                    window.showAppToast('Gagal terhubung ke server saat mengimport jadwal.', 'danger', 0);
+                }
+            };
+
+            xhr.onloadend = function() {
+                stopProgressInterval();
+            };
+
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState !== XMLHttpRequest.DONE || xhr.status === 0) {
                     return;
                 }
 
-                btn.disabled = true;
-                btnText.classList.add('d-none');
-                btnLoading.classList.remove('d-none');
-                progressContainer.classList.remove('d-none');
+                stopProgressInterval();
+                resetButtonState();
+                progressBar.style.width = '100%';
+                progressBar.setAttribute('aria-valuenow', '100');
+                progressPercentage.textContent = '100%';
+                progressBar.classList.remove('progress-bar-animated', 'bg-primary');
 
-                const formData = new FormData(form);
-                const xhr = new XMLHttpRequest();
+                let payload = {};
+                try {
+                    payload = JSON.parse(xhr.responseText || '{}');
+                } catch (err) {
+                    payload = {};
+                }
 
-                xhr.open('POST', form.action, true);
-                xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+                if (xhr.status >= 200 && xhr.status < 300 && payload.status !== 'error') {
+                    const msg = payload.message || 'Jadwal berhasil diimport dan sesi mingguan berhasil digenerate otomatis.';
+                    progressBar.classList.add('bg-success');
+                    progressStatusText.className = 'small fw-bold text-success';
+                    progressStatusText.textContent = 'Import Jadwal Selesai!';
+                    progressDetailText.textContent = msg + (payload.completed_at ? ' (' + payload.completed_at + ')' : '');
 
-                // Event progress upload
-                xhr.upload.onprogress = function(event) {
-                    if (event.lengthComputable) {
-                        const percent = Math.round((event.loaded / event.total) * 60); // 0 - 60% upload
-                        progressBar.style.width = percent + '%';
-                        progressPercentage.innerText = percent + '%';
+                    fileInput.value = '';
+                    document.title = '[Selesai] ' + defaultPageTitle;
+                    showResultBanner(true, 'Import Jadwal Berhasil Diselesaikan!', msg, payload.completed_at || '');
+
+                    if (typeof window.showAppToast === 'function') {
+                        window.showAppToast(msg, 'success', 0);
                     }
-                };
-
-                // Saat upload tuntas, masuk ke tahap penguraian excel & generate database (60% -> 95%)
-                xhr.upload.onload = function() {
-                    progressStatusText.innerText = 'Menguraikan Excel & Generate Sesi Mingguan...';
-                    progressDetailText.innerText = 'Menyimpan jadwal induk dan menghitung kalender semester...';
-                    progressBar.style.width = '80%';
-                    progressPercentage.innerText = '80%';
-
-                    let currentPercent = 80;
-                    const interval = setInterval(function() {
-                        if (currentPercent < 95) {
-                            currentPercent += 3;
-                            progressBar.style.width = currentPercent + '%';
-                            progressPercentage.innerText = currentPercent + '%';
-                        }
-                    }, 500);
-
-                    xhr.onloadend = function() {
-                        clearInterval(interval);
-                    };
-                };
-
-                xhr.onreadystatechange = function() {
-                    if (xhr.readyState === XMLHttpRequest.DONE) {
-                        progressBar.style.width = '100%';
-                        progressPercentage.innerText = '100%';
-
-                        if (xhr.status >= 200 && xhr.status < 400) {
-                            progressStatusText.innerText = 'Selesai!';
-                            progressDetailText.innerText = 'Jadwal berhasil diimport. Memuat ulang halaman...';
-                            progressBar.classList.remove('bg-primary');
-                            progressBar.classList.add('bg-success');
-                            
-                            // Redirect ke halaman import dengan status flash session bawaan Laravel
-                            setTimeout(function() {
-                                window.location.href = "{{ route('admin.schedules.import') }}";
-                            }, 600);
-                        } else {
-                            // Jika terjadi error dari validasi atau server
-                            try {
-                                const response = JSON.parse(xhr.responseText);
-                                if (typeof window.showAppToast === 'function') {
-                                    window.showAppToast('Gagal: ' + (response.message || 'Terjadi kesalahan saat memproses file.'), 'danger');
-                                }
-                            } catch (e) {
-                                if (typeof window.showAppToast === 'function') {
-                                    window.showAppToast('Terjadi kesalahan saat mengunggah file. Silakan periksa format file Anda.', 'danger');
-                                }
-                            }
-                            btn.disabled = false;
-                            btnText.classList.remove('d-none');
-                            btnLoading.classList.add('d-none');
-                            progressContainer.classList.add('d-none');
+                } else {
+                    let errorMsg = payload.message || 'Terjadi kesalahan saat mengimport file. Silakan periksa format file Anda.';
+                    if (payload.errors && typeof payload.errors === 'object') {
+                        const firstKey = Object.keys(payload.errors)[0];
+                        if (firstKey && Array.isArray(payload.errors[firstKey]) && payload.errors[firstKey].length > 0) {
+                            errorMsg = payload.errors[firstKey][0];
                         }
                     }
-                };
 
-                xhr.send(formData);
-            });
-        }
+                    progressBar.classList.add('bg-danger');
+                    progressStatusText.className = 'small fw-bold text-danger';
+                    progressStatusText.textContent = 'Import Gagal';
+                    progressDetailText.textContent = errorMsg;
+                    document.title = '[Gagal] ' + defaultPageTitle;
+                    showResultBanner(false, 'Import Jadwal Gagal', errorMsg, payload.completed_at || '');
+
+                    if (typeof window.showAppToast === 'function') {
+                        window.showAppToast('Gagal import jadwal: ' + errorMsg, 'danger', 0);
+                    }
+                }
+            };
+
+            xhr.send(formData);
+        });
     });
 </script>
-@endsection
+@endpush

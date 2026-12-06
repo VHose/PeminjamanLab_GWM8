@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Schedule extends Model
 {
+    public const DEACTIVATED_NOTE = 'Kelas dinonaktifkan';
+
     protected $table = 'schedule';
 
     protected $attributes = [
@@ -60,6 +62,11 @@ class Schedule extends Model
     public function sessions(): HasMany
     {
         return $this->hasMany(ScheduleSession::class, 'schedule_id');
+    }
+
+    public function isDeactivated(): bool
+    {
+        return trim((string) ($this->notes ?? '')) === self::DEACTIVATED_NOTE;
     }
 
     /**
