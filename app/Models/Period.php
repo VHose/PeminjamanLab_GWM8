@@ -41,26 +41,26 @@ class Period extends Model
 
     protected static function booted(): void
     {
-        static::saved(fn () => static::flushActiveCache());
-        static::deleted(fn () => static::flushActiveCache());
+        static::saved(static function () {
+            static::flushActiveCache();
+        });
+        static::deleted(static function () {
+            static::flushActiveCache();
+        });
     }
 
     public static function activeId(): ?int
     {
-        if (! app()->bound('period.active_id')) {
-            $val = static::where('is_active', true)->value('id');
-            $activeId = $val !== null ? (int) $val : null;
-            app()->instance('period.active_id', ['id' => $activeId]);
+        $val = static::where('is_active', true)->value('id');
+        if ($val === null) {
+            return null;
         }
 
-        return app('period.active_id')['id'] ?? null;
+        return (int) $val;
     }
 
     public static function flushActiveCache(): void
     {
-        if (function_exists('app') && app()->bound('period.active_id')) {
-            app()->forgetInstance('period.active_id');
-        }
         User::flushRoleCache();
     }
 
@@ -92,9 +92,6 @@ class Period extends Model
         return $this->hasMany(UserRole::class, 'period_id');
     }
 
-    /**
-     * Membangun kalender mingguan dari objek periode ini beserta daftar hari liburnya.
-     */
     public function weekCalendar(): array
     {
         $holidays = [];
@@ -106,22 +103,34 @@ class Period extends Model
             ];
         }
 
+        $utsStart = null;
+        if ($this->uts_start !== null) {
+            $utsStart = $this->uts_start->toDateString();
+        }
+        $utsEnd = null;
+        if ($this->uts_end !== null) {
+            $utsEnd = $this->uts_end->toDateString();
+        }
+        $uasStart = null;
+        if ($this->uas_start !== null) {
+            $uasStart = $this->uas_start->toDateString();
+        }
+        $uasEnd = null;
+        if ($this->uas_end !== null) {
+            $uasEnd = $this->uas_end->toDateString();
+        }
+
         return static::buildWeekCalendar(
             $this->start_date->toDateString(),
             $this->end_date->toDateString(),
-            $this->uts_start?->toDateString(),
-            $this->uts_end?->toDateString(),
-            $this->uas_start?->toDateString(),
-            $this->uas_end?->toDateString(),
+            $utsStart,
+            $utsEnd,
+            $uasStart,
+            $uasEnd,
             $holidays
         );
     }
 
-    /**
-     * Menghitung kalender mingguan periode secara murni tanpa query database.
-     *
-     * @param  array<int, array{start_date: string, end_date: string, note?: ?string}>  $holidays
-     */
     public static function buildWeekCalendar(
         string $startDate,
         string $endDate,
@@ -142,17 +151,21 @@ class Period extends Model
             throw new InvalidArgumentException('Period end_date cannot be earlier than start_date.');
         }
 
-        $utsStartCarbon = $utsStart ? Carbon::parse($utsStart)->startOfDay() : null;
-        $utsEndCarbon = $utsEnd ? Carbon::parse($utsEnd)->startOfDay() : null;
-        $uasStartCarbon = $uasStart ? Carbon::parse($uasStart)->startOfDay() : null;
-        $uasEndCarbon = $uasEnd ? Carbon::parse($uasEnd)->startOfDay() : null;
+        $utsStartCarbon = self::parseNullableDate($utsStart);
+        $utsEndCarbon = self::parseNullableDate($utsEnd);
+        $uasStartCarbon = self::parseNullableDate($uasStart);
+        $uasEndCarbon = self::parseNullableDate($uasEnd);
 
         $normalizedHolidays = [];
         foreach ($holidays as $h) {
+            $note = null;
+            if (isset($h['note'])) {
+                $note = $h['note'];
+            }
             $normalizedHolidays[] = [
                 'start' => Carbon::parse($h['start_date'])->startOfDay(),
                 'end' => Carbon::parse($h['end_date'])->startOfDay(),
-                'note' => $h['note'] ?? null,
+                'note' => $note,
             ];
         }
 
@@ -164,7 +177,6 @@ class Period extends Model
             $friday = $monday->copy()->addDays(4);
             $saturday = $monday->copy()->addDays(5);
 
-            // Cek 5 hari kerja (Senin s/d Jumat)
             $weekDays = [];
             $allDaysCoveredByHoliday = true;
             $holidayNotesInWeek = [];
@@ -215,11 +227,14 @@ class Period extends Model
                 $title = 'UAS';
                 $label = "UAS ({$dateRangeLabel})";
             } elseif ($allDaysCoveredByHoliday) {
-                // Seluruh Senin-Jumat libur -> minggu LIBUR dilewati tanpa nomor pertemuan
                 $type = WeekType::LIBUR;
                 $meetingNo = null;
                 $uniqueNotes = array_values(array_unique($holidayNotesInWeek));
-                $holidayName = ! empty($uniqueNotes) ? $uniqueNotes[0] : 'Libur';
+                if (! empty($uniqueNotes)) {
+                    $holidayName = $uniqueNotes[0];
+                } else {
+                    $holidayName = 'Libur';
+                }
 
                 if (str_contains($holidayName, 'NATARU')) {
                     $title = 'Libur NATARU';
@@ -258,15 +273,18 @@ class Period extends Model
         return $calendar;
     }
 
-    /**
-     * Format rentang tanggal Senin-Jumat dalam bahasa Indonesia.
-     */
     public static function formatDateRange(CarbonInterface $start, CarbonInterface $end): string
     {
         $startDay = $start->day;
         $endDay = $end->day;
-        $startMonth = self::INDONESIAN_MONTHS[$start->month] ?? '';
-        $endMonth = self::INDONESIAN_MONTHS[$end->month] ?? '';
+        $startMonth = '';
+        if (isset(self::INDONESIAN_MONTHS[$start->month])) {
+            $startMonth = self::INDONESIAN_MONTHS[$start->month];
+        }
+        $endMonth = '';
+        if (isset(self::INDONESIAN_MONTHS[$end->month])) {
+            $endMonth = self::INDONESIAN_MONTHS[$end->month];
+        }
 
         if ($start->year !== $end->year) {
             return "{$startDay} {$startMonth} {$start->year} - {$endDay} {$endMonth} {$end->year}";
@@ -279,16 +297,17 @@ class Period extends Model
         return "{$startDay} - {$endDay} {$endMonth} {$start->year}";
     }
 
-    /**
-     * Mencari minggu default (yang memuat hari ini, atau minggu KULIAH terdekat jika di luar periode).
-     */
     public static function findDefaultWeek(array $calendar, ?CarbonInterface $today = null): ?array
     {
         if (empty($calendar)) {
             return null;
         }
 
-        $now = $today ? $today->copy()->startOfDay() : Carbon::now()->startOfDay();
+        if ($today !== null) {
+            $now = $today->copy()->startOfDay();
+        } else {
+            $now = Carbon::now()->startOfDay();
+        }
         $nowStr = $now->toDateString();
 
         foreach ($calendar as $week) {
@@ -333,12 +352,6 @@ class Period extends Model
         return $closestWeek;
     }
 
-    /**
-     * Generate atau regenerate baris schedule_session untuk periode ini.
-     * Regenerate tidak menimpa sesi yang sudah ada (menjaga override manual/libur).
-     *
-     * @return array{created: int, skipped: int}
-     */
     public function generateScheduleSessions(): array
     {
         $calendar = $this->weekCalendar();
@@ -355,7 +368,9 @@ class Period extends Model
 
         $existingSessions = ScheduleSession::whereIn('schedule_id', $scheduleIds)
             ->get()
-            ->keyBy(fn (ScheduleSession $s) => "{$s->schedule_id}_{$s->week_no}");
+            ->keyBy(function (ScheduleSession $s) {
+                return "{$s->schedule_id}_{$s->week_no}";
+            });
 
         $createdCount = 0;
         $skippedCount = 0;
@@ -372,22 +387,29 @@ class Period extends Model
                 }
 
                 $dayIndex = $schedule->day_of_week - 1;
-                $dayInfo = $week['days'][$dayIndex] ?? null;
-                if (! $dayInfo) {
+                if (! isset($week['days'][$dayIndex])) {
                     continue;
                 }
+                $dayInfo = $week['days'][$dayIndex];
 
                 $isSchedDeactivated = $schedule->isDeactivated();
+                if ($isSchedDeactivated) {
+                    $sessionActive = false;
+                    $sessionNote = Schedule::DEACTIVATED_NOTE;
+                } else {
+                    $sessionActive = ! $dayInfo['is_holiday'];
+                    $sessionNote = $dayInfo['holiday_note'];
+                }
 
                 $batch[] = [
                     'schedule_id' => $schedule->id,
                     'week_no' => $meetingNo,
                     'session_date' => $dayInfo['date'],
-                    'is_active' => $isSchedDeactivated ? false : ! $dayInfo['is_holiday'],
+                    'is_active' => $sessionActive,
                     'room_id' => $schedule->room_id,
                     'start_time' => $schedule->start_time,
                     'end_time' => $schedule->end_time,
-                    'note' => $isSchedDeactivated ? Schedule::DEACTIVATED_NOTE : $dayInfo['holiday_note'],
+                    'note' => $sessionNote,
                     'created_at' => now(),
                     'updated_at' => now(),
                 ];
@@ -411,18 +433,13 @@ class Period extends Model
         ];
     }
 
-    /**
-     * Peta tanggal libur akademik periode ('YYYY-MM-DD' => catatan libur).
-     *
-     * @return array<string, string>
-     */
     public function holidayNotesByDate(): array
     {
         $notes = [];
         foreach ($this->holidays()->get() as $holiday) {
             $cur = $holiday->start_date->copy()->startOfDay();
             $end = $holiday->end_date->copy()->startOfDay();
-            $label = ($holiday->note !== null && trim($holiday->note) !== '') ? trim($holiday->note) : 'Libur';
+            $label = self::normalizeHolidayNote($holiday->note);
 
             while ($cur->lte($end)) {
                 $notes[$cur->toDateString()] = $label;
@@ -433,17 +450,14 @@ class Period extends Model
         return $notes;
     }
 
-    /**
-     * Menandai sesi pertemuan aktif pada rentang libur menjadi nonaktif tanpa menimpa override/nonaktif manual.
-     */
     public function applyHolidayToSessions(CarbonInterface $startDate, CarbonInterface $endDate, ?string $note): int
     {
-        $scheduleIds = Schedule::where('period_id', $this->id)->pluck('id')->all();
+        $scheduleIds = $this->scheduleIds();
         if (empty($scheduleIds)) {
             return 0;
         }
 
-        $holidayNote = ($note !== null && trim($note) !== '') ? trim($note) : 'Libur';
+        $holidayNote = self::normalizeHolidayNote($note);
 
         return ScheduleSession::whereIn('schedule_id', $scheduleIds)
             ->whereBetween('session_date', [$startDate->toDateString(), $endDate->toDateString()])
@@ -455,17 +469,14 @@ class Period extends Model
             ]);
     }
 
-    /**
-     * Mengaktifkan kembali sesi yang sebelumnya nonaktif khusus karena hari libur yang dihapus.
-     */
     public function restoreSessionsFromDeletedHoliday(CarbonInterface $startDate, CarbonInterface $endDate, ?string $holidayNote): int
     {
-        $scheduleIds = Schedule::where('period_id', $this->id)->pluck('id')->all();
+        $scheduleIds = $this->scheduleIds();
         if (empty($scheduleIds)) {
             return 0;
         }
 
-        $targetNote = ($holidayNote !== null && trim($holidayNote) !== '') ? trim($holidayNote) : 'Libur';
+        $targetNote = self::normalizeHolidayNote($holidayNote);
         $remainingHolidays = $this->holidayNotesByDate();
 
         $candidates = ScheduleSession::with('schedule')
@@ -500,11 +511,38 @@ class Period extends Model
         return $restored;
     }
 
+    private function scheduleIds(): array
+    {
+        return Schedule::where('period_id', $this->id)->pluck('id')->all();
+    }
+
+    private static function parseNullableDate(?string $date): ?Carbon
+    {
+        if ($date === null || $date === '') {
+            return null;
+        }
+
+        return Carbon::parse($date)->startOfDay();
+    }
+
+    private static function normalizeHolidayNote(?string $note): string
+    {
+        if ($note !== null && trim($note) !== '') {
+            return trim($note);
+        }
+
+        return 'Libur';
+    }
+
     private static function findHolidayNote(CarbonInterface $date, array $normalizedHolidays): ?string
     {
         foreach ($normalizedHolidays as $holiday) {
             if ($date->betweenIncluded($holiday['start'], $holiday['end'])) {
-                return $holiday['note'] ?? 'Libur';
+                if (isset($holiday['note'])) {
+                    return $holiday['note'];
+                }
+
+                return 'Libur';
             }
         }
 

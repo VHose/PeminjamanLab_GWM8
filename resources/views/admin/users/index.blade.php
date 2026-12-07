@@ -3,10 +3,16 @@
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <div>
-        <h1 class="h3 fw-bold mb-1">{{ $canManageUsers ? 'Kelola Pengguna & Visitor' : 'Persetujuan Akun Visitor' }}</h1>
+        <h1 class="h3 fw-bold mb-1">
+            @if($canManageUsers)
+                Kelola Pengguna & Visitor
+            @else
+                Persetujuan Akun Visitor
+            @endif
+        </h1>
     </div>
     @if($canManageUsers)
-        <div class="d-flex gap-2 flex-wrap {{ $activeTab === 'visitors' ? 'd-none' : '' }}" id="userManagementHeaderActions">
+        <div class="d-flex gap-2 flex-wrap @if($activeTab === 'visitors') d-none @endif" id="userManagementHeaderActions">
             <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#copyRolesModal">
                 Salin Peran per Periode
             </button>
@@ -23,12 +29,12 @@
 @if($canManageUsers)
 <ul class="nav nav-tabs mb-4" id="userMgmtTabs" role="tablist">
     <li class="nav-item" role="presentation">
-        <button class="nav-link fw-semibold {{ $activeTab === 'users' ? 'active' : '' }}" id="tab-users-btn" data-bs-toggle="tab" data-bs-target="#pane-users" data-tab="users" type="button" role="tab">
+        <button class="nav-link fw-semibold @if($activeTab === 'users') active @endif" id="tab-users-btn" data-bs-toggle="tab" data-bs-target="#pane-users" data-tab="users" type="button" role="tab">
             Tab Pengguna
         </button>
     </li>
     <li class="nav-item" role="presentation">
-        <button class="nav-link fw-semibold d-flex align-items-center gap-2 {{ $activeTab === 'visitors' ? 'active' : '' }}" id="tab-visitors-btn" data-bs-toggle="tab" data-bs-target="#pane-visitors" data-tab="visitors" type="button" role="tab">
+        <button class="nav-link fw-semibold d-flex align-items-center gap-2 @if($activeTab === 'visitors') active @endif" id="tab-visitors-btn" data-bs-toggle="tab" data-bs-target="#pane-visitors" data-tab="visitors" type="button" role="tab">
             <span>Tab Visitor</span>
             @if($pendingVisitorBadgeCount > 0)
                 <span class="badge rounded-pill bg-warning text-dark">{{ $pendingVisitorBadgeCount }}</span>
@@ -40,7 +46,7 @@
 
 <div class="tab-content" id="userMgmtTabContent">
 @if($canManageUsers)
-<div class="tab-pane fade {{ $activeTab === 'users' ? 'show active' : '' }}" id="pane-users" role="tabpanel">
+<div class="tab-pane fade @if($activeTab === 'users') show active @endif" id="pane-users" role="tabpanel">
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-white py-3">
         <div class="row g-2 align-items-end">
@@ -48,8 +54,8 @@
                 <label class="form-label small fw-semibold text-secondary mb-1">Periode Semester</label>
                 <select id="userPeriodFilter" class="form-select form-select-sm" data-default="{{ $selectedPeriodId }}">
                     @foreach($allPeriods as $p)
-                        <option value="{{ $p->id }}" data-period-name="{{ $p->name }}" {{ (int) $selectedPeriodId === (int) $p->id ? 'selected' : '' }}>
-                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                        <option value="{{ $p->id }}" data-period-name="{{ $p->name }}" @if((int) $selectedPeriodId === (int) $p->id) selected @endif>
+                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
                 </select>
@@ -107,29 +113,61 @@
                 @foreach($users as $user)
                     @php
                         $isInvalidEmail = str_ends_with($user->email, '@belum-diisi.invalid');
-                        $userPeriodRoles = $user->userRoles->filter(function($ur) use ($selectedPeriodId) {
+                        $userPeriodRoles = $user->userRoles->filter(function ($ur) use ($selectedPeriodId) {
                             return (int) $ur->period_id === (int) $selectedPeriodId || $ur->period_id === null;
                         });
-                        $otherRoles = $user->userRoles->map(fn($ur) => $ur->role?->name)->filter()->unique();
-                        $isGlobalAdmin = $otherRoles->contains('Admin');
+                        $otherRoles = [];
+                        foreach ($user->userRoles as $ur) {
+                            if ($ur->role && $ur->role->name) {
+                                $otherRoles[$ur->role->name] = true;
+                            }
+                        }
+                        $isGlobalAdmin = isset($otherRoles['Admin']);
 
                         $rolesByPeriod = [];
                         foreach ($allPeriods as $p) {
-                            $pRoles = $user->userRoles->filter(function($ur) use ($p) {
-                                return (int) $ur->period_id === (int) $p->id || $ur->period_id === null;
-                            })->map(fn($ur) => [
-                                'id' => (string) $ur->role_id,
-                                'name' => str_replace('_', ' ', $ur->role->name ?? '-'),
-                                'raw' => $ur->role->name ?? '',
-                            ])->values()->all();
+                            $pRoles = [];
+                            foreach ($user->userRoles as $ur) {
+                                if ((int) $ur->period_id === (int) $p->id || $ur->period_id === null) {
+                                    $rawRoleName = '';
+                                    $displayRoleName = '-';
+                                    if ($ur->role && $ur->role->name) {
+                                        $rawRoleName = $ur->role->name;
+                                        $displayRoleName = str_replace('_', ' ', $rawRoleName);
+                                    }
+                                    $pRoles[] = [
+                                        'id' => (string) $ur->role_id,
+                                        'name' => $displayRoleName,
+                                        'raw' => $rawRoleName,
+                                    ];
+                                }
+                            }
                             $rolesByPeriod[(string) $p->id] = $pRoles;
+                        }
+
+                        if ($user->is_active) {
+                            $rowStatusStr = '1';
+                            $toggleBtnClass = 'btn-outline-danger';
+                            $toggleTitle = 'Nonaktifkan';
+                            $toggleIcon = 'close';
+                        } else {
+                            $rowStatusStr = '0';
+                            $toggleBtnClass = 'btn-outline-success';
+                            $toggleTitle = 'Aktifkan';
+                            $toggleIcon = 'check';
+                        }
+
+                        if ($isGlobalAdmin) {
+                            $globalAdminStr = '1';
+                        } else {
+                            $globalAdminStr = '0';
                         }
                     @endphp
                     <tr
                         data-user-slug="{{ Str::slug($user->id) }}"
                         data-prodi="{{ $user->study_program_id ?? '' }}"
-                        data-status="{{ $user->is_active ? '1' : '0' }}"
-                        data-global-admin="{{ $isGlobalAdmin ? '1' : '0' }}"
+                        data-status="{{ $rowStatusStr }}"
+                        data-global-admin="{{ $globalAdminStr }}"
                         data-roles-by-period='@json($rolesByPeriod)'
                     >
                         <td class="fw-bold font-monospace text-primary text-start">{{ $user->id }}</td>
@@ -186,16 +224,8 @@
                                 @if($user->id !== auth()->id())
                                     <form method="post" action="{{ route('admin.users.toggle', $user) }}" class="d-inline m-0" data-confirm="Ubah status aktif akun ini?">
                                         @csrf
-                                        <button type="submit" class="btn btn-sm {{ $user->is_active ? 'btn-outline-danger' : 'btn-outline-success' }}" title="{{ $user->is_active ? 'Nonaktifkan' : 'Aktifkan' }}" aria-label="{{ $user->is_active ? 'Nonaktifkan' : 'Aktifkan' }}">
-                                            @if($user->is_active)
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                    <path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8z"/>
-                                                </svg>
-                                            @else
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                    <path d="M12.736 3.97a.733.733 0 0 1 1.047 0c.286.289.29.756.01 1.05L7.88 12.01a.733.733 0 0 1-1.065.02L3.217 8.384a.757.757 0 0 1 0-1.06.733.733 0 0 1 1.047 0l3.052 3.093 5.4-6.425z"/>
-                                                </svg>
-                                            @endif
+                                        <button type="submit" class="btn btn-sm {{ $toggleBtnClass }}" title="{{ $toggleTitle }}" aria-label="{{ $toggleTitle }}">
+                                            @include('partials.icon', ['name' => $toggleIcon])
                                         </button>
                                     </form>
                                 @endif
@@ -210,7 +240,7 @@
 </div>
 @endif
 
-<div class="tab-pane fade {{ $activeTab === 'visitors' ? 'show active' : '' }}" id="pane-visitors" role="tabpanel">
+<div class="tab-pane fade @if($activeTab === 'visitors') show active @endif" id="pane-visitors" role="tabpanel">
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-white py-3">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -236,6 +266,14 @@
             </thead>
             <tbody>
                 @foreach($visitorUsers as $vUser)
+                    @php
+                        $vCreatedOrder = '';
+                        $vCreatedDisplay = '-';
+                        if ($vUser->created_at) {
+                            $vCreatedOrder = $vUser->created_at->format('Y-m-d H:i:s');
+                            $vCreatedDisplay = $vUser->created_at->format('d/m/Y H:i');
+                        }
+                    @endphp
                     <tr>
                         <td>
                             <div class="fw-semibold text-dark">{{ $vUser->name }}</div>
@@ -244,8 +282,20 @@
                                 <span class="badge text-bg-success ms-1" title="Diverifikasi pada {{ $vUser->email_verified_at?->format('d/m/Y H:i') }}">Verified</span>
                             </div>
                         </td>
-                        <td>{{ $vUser->pic_or_instansi ?: '-' }}</td>
-                        <td>{{ $vUser->phone ?: '-' }}</td>
+                        <td>
+                            @if($vUser->pic_or_instansi)
+                                {{ $vUser->pic_or_instansi }}
+                            @else
+                                -
+                            @endif
+                        </td>
+                        <td>
+                            @if($vUser->phone)
+                                {{ $vUser->phone }}
+                            @else
+                                -
+                            @endif
+                        </td>
                         <td class="text-center">
                             @if($vUser->status === 'pending')
                                 <span class="badge text-bg-warning">Menunggu Persetujuan</span>
@@ -257,8 +307,8 @@
                                 <span class="badge text-bg-secondary">{{ ucfirst($vUser->status) }}</span>
                             @endif
                         </td>
-                        <td class="small text-secondary" data-order="{{ $vUser->created_at ? $vUser->created_at->format('Y-m-d H:i:s') : '' }}">
-                            {{ $vUser->created_at ? $vUser->created_at->format('d/m/Y H:i') : '-' }}
+                        <td class="small text-secondary" data-order="{{ $vCreatedOrder }}">
+                            {{ $vCreatedDisplay }}
                         </td>
                         <td class="text-end">
                             <div class="d-inline-flex justify-content-end gap-1">
@@ -266,9 +316,7 @@
                                     <form method="post" action="{{ route('admin.visitor-approvals.approve', $vUser) }}" class="d-inline m-0" data-confirm="Setujui akun visitor {{ $vUser->name }}? User akan dapat mengajukan peminjaman lab.">
                                         @csrf
                                         <button type="submit" class="btn btn-sm btn-outline-success" title="Setujui Akun" aria-label="Setujui Akun">
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                <path d="M12.736 3.97a.733.733 0 0 1 1.047 0c.286.289.29.756.01 1.05L7.88 12.01a.733.733 0 0 1-1.065.02L3.217 8.384a.757.757 0 0 1 0-1.06.733.733 0 0 1 1.047 0l3.052 3.093 5.4-6.425z"/>
-                                            </svg>
+                                            @include('partials.icon', ['name' => 'check'])
                                         </button>
                                     </form>
                                 @endif
@@ -281,9 +329,7 @@
                                         data-user-title="{{ $vUser->name }}"
                                         data-user-meta="{{ $vUser->email }} | {{ $vUser->pic_or_instansi ?? 'Tidak ada instansi' }}"
                                         title="Tolak Akun" aria-label="Tolak Akun">
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                            <path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8z"/>
-                                        </svg>
+                                        @include('partials.icon', ['name' => 'close'])
                                     </button>
                                 @endif
                             </div>
@@ -297,38 +343,9 @@
 </div>
 </div>
 
-<!-- Shared Modal Penolakan Visitor -->
-<div class="modal fade" id="sharedVisitorRejectModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered text-start">
-        <div class="modal-content">
-            <form method="post" id="sharedVisitorRejectForm" action="">
-                @csrf
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold">Tolak Akun Visitor</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="mb-2">Anda akan menolak pendaftaran akun berikut:</p>
-                    <div class="p-2 rounded bg-light mb-3">
-                        <div class="fw-bold" id="sharedRejectUserTitle">-</div>
-                        <div class="small text-secondary" id="sharedRejectUserMeta">-</div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Alasan Penolakan (Opsional)</label>
-                        <textarea class="form-control" name="reason" id="sharedRejectReason" rows="2" placeholder="Contoh: Instansi tidak valid atau kontak tidak dapat dihubungi..."></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                    <button type="submit" class="btn btn-danger">Tolak Akun</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
+@include('partials.visitor-reject-modal')
 
 @if($canManageUsers)
-<!-- Shared Modal Kelola Peran Pengguna -->
 <div class="modal fade text-start" id="sharedRoleModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -364,7 +381,6 @@
     </div>
 </div>
 
-<!-- Shared Modal Reset Password -->
 <div class="modal fade text-start" id="sharedResetPasswordModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -396,7 +412,6 @@
     </div>
 </div>
 
-<!-- Modal Tambah Pengguna Baru -->
 <div class="modal fade" id="addUserModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -436,7 +451,7 @@
                         <label class="form-label fw-semibold">Peran Awal (Periode Aktif)</label>
                         <select name="role_id" class="form-select" id="addUserRoleSelect">
                             @foreach($allRoles as $role)
-                                <option value="{{ $role->id }}" data-role-name="{{ $role->name }}" {{ $role->name === 'Visitor' ? 'selected' : '' }}>
+                                <option value="{{ $role->id }}" data-role-name="{{ $role->name }}" @if($role->name === 'Visitor') selected @endif>
                                     {{ str_replace('_', ' ', $role->name) }}
                                 </option>
                             @endforeach
@@ -461,7 +476,6 @@
     </div>
 </div>
 
-<!-- Modal Salin Peran -->
 <div class="modal fade" id="copyRolesModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -479,8 +493,8 @@
                         <label class="form-label fw-semibold">Dari Periode (Sumber):</label>
                         <select name="from_period_id" class="form-select" required>
                             @foreach($allPeriods as $p)
-                                <option value="{{ $p->id }}" {{ (int) $selectedPeriodId !== (int) $p->id ? 'selected' : '' }}>
-                                    {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                                <option value="{{ $p->id }}" @if((int) $selectedPeriodId !== (int) $p->id) selected @endif>
+                                    {{ $p->name }} @if($p->is_active) (Aktif) @endif
                                 </option>
                             @endforeach
                         </select>
@@ -489,8 +503,8 @@
                         <label class="form-label fw-semibold">Ke Periode (Tujuan):</label>
                         <select name="to_period_id" class="form-select" required>
                             @foreach($allPeriods as $p)
-                                <option value="{{ $p->id }}" {{ (int) $selectedPeriodId === (int) $p->id ? 'selected' : '' }}>
-                                    {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                                <option value="{{ $p->id }}" @if((int) $selectedPeriodId === (int) $p->id) selected @endif>
+                                    {{ $p->name }} @if($p->is_active) (Aktif) @endif
                                 </option>
                             @endforeach
                         </select>
@@ -505,7 +519,6 @@
     </div>
 </div>
 
-<!-- Modal Upload Staf Lab -->
 <div class="modal fade" id="uploadStaffModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
@@ -520,8 +533,8 @@
                         <label class="form-label fw-semibold">Pilih Periode Tujuan:</label>
                         <select name="period_id" class="form-select" required>
                             @foreach($allPeriods as $p)
-                                <option value="{{ $p->id }}" {{ (int) $selectedPeriodId === (int) $p->id ? 'selected' : '' }}>
-                                    {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                                <option value="{{ $p->id }}" @if((int) $selectedPeriodId === (int) $p->id) selected @endif>
+                                    {{ $p->name }} @if($p->is_active) (Aktif) @endif
                                 </option>
                             @endforeach
                         </select>
@@ -550,20 +563,13 @@
 <script>
 $(document).ready(function() {
     if ($('#usersTable').length) {
-        if ($.fn.DataTable.isDataTable('#usersTable')) {
-            $('#usersTable').DataTable().destroy();
-        }
-
-        $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
-            if (settings.nTable.id !== 'usersTable') {
-                return true;
-            }
-
-            const rowNode = settings.aoData[dataIndex]?.nTr;
-            if (!rowNode) {
-                return true;
-            }
-
+        const table = window.initAppDataTable('#usersTable', {
+            order: [[1, 'asc']],
+            columnDefs: [
+                { orderable: false, targets: [3, 4, 5, 6] },
+                { searchable: false, targets: [6] }
+            ]
+        }, function(rowNode) {
             const periodId = String($('#userPeriodFilter').val() || '');
             const roleVal = $('#userRoleFilter').val();
             const prodiVal = $('#userProdiFilter').val();
@@ -598,23 +604,6 @@ $(document).ready(function() {
             return true;
         });
 
-        const table = $('#usersTable').DataTable({
-            order: [[1, 'asc']],
-            columnDefs: [
-                { orderable: false, targets: [3, 4, 5, 6] },
-                { searchable: false, targets: [6] }
-            ]
-        });
-
-        function escapeHtml(str) {
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
-        }
-
         const periodRolesBaseUrl = @json(url('/admin/period-roles'));
 
         function updatePeriodDisplay() {
@@ -634,7 +623,7 @@ $(document).ready(function() {
                 if (cell) {
                     if (pRoles.length > 0) {
                         cell.innerHTML = pRoles.map(function(r) {
-                            return '<span class="badge bg-primary mb-1 me-1">' + escapeHtml(r.name) + '</span>';
+                            return '<span class="badge bg-primary mb-1 me-1">' + window.escapeHtml(r.name) + '</span>';
                         }).join('');
                     } else if (isGlobalAdmin) {
                         cell.innerHTML = '<span class="badge bg-dark mb-1">Admin</span>';
@@ -712,7 +701,6 @@ $(document).ready(function() {
             table.draw();
         });
 
-        // Auto-fill password = 2x NIK ketika memilih peran Dosen pada modal Tambah Pengguna
         const addModal = document.getElementById('addUserModal');
         if (addModal) {
             const nikInput = addModal.querySelector('input[name="id"]');
@@ -731,7 +719,10 @@ $(document).ready(function() {
                 }
                 if (isDosen && !pwdManuallyEdited) {
                     const nik = (nikInput.value || '').trim();
-                    const doubled = nik ? (nik + nik) : '';
+                    let doubled = '';
+                    if (nik !== '') {
+                        doubled = nik + nik;
+                    }
                     pwdInput.value = doubled;
                     pwdConfirmInput.value = doubled;
                 }
@@ -752,11 +743,8 @@ $(document).ready(function() {
         }
     }
 
-    if ($('#visitorApprovalsTable').length && typeof $.fn.DataTable !== 'undefined') {
-        if ($.fn.DataTable.isDataTable('#visitorApprovalsTable')) {
-            $('#visitorApprovalsTable').DataTable().destroy();
-        }
-        $('#visitorApprovalsTable').DataTable({
+    if ($('#visitorApprovalsTable').length) {
+        window.initAppDataTable('#visitorApprovalsTable', {
             order: [],
             columnDefs: [
                 { orderable: false, targets: [1, 2, 3, 5] },
@@ -779,17 +767,7 @@ $(document).ready(function() {
         });
     }
 
-    const rejectModalEl = document.getElementById('sharedVisitorRejectModal');
-    if (rejectModalEl) {
-        rejectModalEl.addEventListener('show.bs.modal', function (event) {
-            const btn = event.relatedTarget;
-            if (!btn) return;
-            document.getElementById('sharedVisitorRejectForm').action = btn.getAttribute('data-reject-url') || '';
-            document.getElementById('sharedRejectUserTitle').textContent = btn.getAttribute('data-user-title') || '-';
-            document.getElementById('sharedRejectUserMeta').textContent = btn.getAttribute('data-user-meta') || '-';
-            document.getElementById('sharedRejectReason').value = '';
-        });
-    }
+    window.bindVisitorRejectModal();
 
     $('#userMgmtTabs button[data-bs-toggle="tab"]').on('shown.bs.tab', function (event) {
         const targetTab = event.target.getAttribute('data-tab') || 'users';

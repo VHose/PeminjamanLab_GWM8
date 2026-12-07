@@ -42,8 +42,14 @@ class ApprovalController extends Controller
                 $q->where('id', 'like', "%{$search}%")
                   ->orWhere('pic_name', 'like', "%{$search}%")
                   ->orWhere('purpose', 'like', "%{$search}%")
-                  ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"))
-                  ->orWhereHas('details.room', fn ($r) => $r->where('id', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"));
+                  ->orWhereHas('user', function ($u) use ($search) {
+                      $u->where('name', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%");
+                  })
+                  ->orWhereHas('details.room', function ($r) use ($search) {
+                      $r->where('id', 'like', "%{$search}%")
+                        ->orWhere('name', 'like', "%{$search}%");
+                  });
             });
         }
 
@@ -58,7 +64,11 @@ class ApprovalController extends Controller
             $maxQueue = 1;
 
             foreach ($pb->details as $dt) {
-                $dStatus = $dt->status instanceof BookingDetailStatus ? $dt->status->value : (int) $dt->status;
+                if ($dt->status instanceof BookingDetailStatus) {
+                    $dStatus = $dt->status->value;
+                } else {
+                    $dStatus = (int) $dt->status;
+                }
                 if ($dStatus !== BookingDetailStatus::PENDING->value) {
                     continue;
                 }
@@ -102,9 +112,8 @@ class ApprovalController extends Controller
 
         if ($request->boolean('checklist_mode')) {
             [$toApprove, $toReject, $notes] = $this->partitionChecklistDetails($request, $booking);
-            $outcome = null;
 
-            DB::transaction(function () use ($request, $booking, $toApprove, $toReject, $notes, &$outcome) {
+            $outcome = DB::transaction(function () use ($request, $booking, $toApprove, $toReject, $notes) {
                 $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
                 abort_unless($lockedBooking->status === BookingStatus::PENDING_KAPRODI, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kaprodi.');
 
@@ -117,35 +126,43 @@ class ApprovalController extends Controller
                 }
 
                 if ($toApprove->isNotEmpty()) {
+                    $decisionNote = $lockedBooking->decision_note;
+                    if ($notes) {
+                        $decisionNote = $notes;
+                    }
                     $lockedBooking->update([
                         'status' => BookingStatus::PENDING_KALAB,
-                        'decision_note' => $notes ?: $lockedBooking->decision_note,
+                        'decision_note' => $decisionNote,
                     ]);
 
                     $approvedRooms = $toApprove->pluck('room_id')->join(', ');
                     $rejectedRooms = $toReject->pluck('room_id')->join(', ');
-                    $desc = "Disetujui oleh Kaprodi untuk ruangan [{$approvedRooms}]"
-                        . ($rejectedRooms ? " (ditolak: [{$rejectedRooms}])" : '')
-                        . ', diteruskan ke Kepala Lab.';
+                    $rejectedSuffix = '';
+                    if ($rejectedRooms !== '') {
+                        $rejectedSuffix = " (ditolak: [{$rejectedRooms}])";
+                    }
+                    $desc = "Disetujui oleh Kaprodi untuk ruangan [{$approvedRooms}]{$rejectedSuffix}, diteruskan ke Kepala Lab.";
 
                     ActivityLog::record($request->user()->id, 'approve', 'booking', (string) $lockedBooking->id, $desc, $request->ip());
-                    $outcome = 'forward';
-                } else {
-                    $lockedBooking->update([
-                        'status' => BookingStatus::REJECTED,
-                        'decision_note' => $notes,
-                    ]);
 
-                    ActivityLog::record(
-                        $request->user()->id,
-                        'reject',
-                        'booking',
-                        (string) $lockedBooking->id,
-                        'Ditolak oleh Kepala Program Studi. Alasan: ' . $notes,
-                        $request->ip()
-                    );
-                    $outcome = 'reject';
+                    return 'forward';
                 }
+
+                $lockedBooking->update([
+                    'status' => BookingStatus::REJECTED,
+                    'decision_note' => $notes,
+                ]);
+
+                ActivityLog::record(
+                    $request->user()->id,
+                    'reject',
+                    'booking',
+                    (string) $lockedBooking->id,
+                    'Ditolak oleh Kepala Program Studi. Alasan: ' . $notes,
+                    $request->ip()
+                );
+
+                return 'reject';
             });
 
             $booking->refresh();
@@ -222,7 +239,7 @@ class ApprovalController extends Controller
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedBooking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
 
-            $excludeId = (int) ($lockedBooking->type ?? 0) === BookingType::RESCHEDULE ? $lockedBooking->parent_booking_id : null;
+            $excludeId = $lockedBooking->rescheduleParentId();
 
             foreach ($toApprove as $dt) {
                 $this->ensureSlotLockFreeAndAvailable($dt, $excludeId);
@@ -238,32 +255,50 @@ class ApprovalController extends Controller
             $hasAnyApproved = $lockedBooking->details()->where('status', BookingDetailStatus::APPROVED)->exists();
 
             if ($hasAnyApproved) {
+                $decisionNote = $lockedBooking->decision_note;
+                if ($notes) {
+                    $decisionNote = $notes;
+                }
                 $lockedBooking->update([
                     'status' => BookingStatus::APPROVED,
-                    'decision_note' => $notes ?: $lockedBooking->decision_note,
+                    'decision_note' => $decisionNote,
                 ]);
 
                 $this->cancelParentIfReschedule($lockedBooking);
 
                 $approvedRooms = $toApprove->pluck('room_id')->join(', ');
                 $rejectedRooms = $toReject->pluck('room_id')->join(', ');
-                $desc = "Disetujui oleh Kepala Lab untuk ruangan [{$approvedRooms}]"
-                    . ($rejectedRooms ? " (ditolak: [{$rejectedRooms}])" : '')
-                    . ($notes ? ". Catatan: {$notes}" : '.');
+                $rejectedSuffix = '';
+                if ($rejectedRooms !== '') {
+                    $rejectedSuffix = " (ditolak: [{$rejectedRooms}])";
+                }
+                $noteSuffix = '.';
+                if ($notes) {
+                    $noteSuffix = ". Catatan: {$notes}";
+                }
+                $desc = "Disetujui oleh Kepala Lab untuk ruangan [{$approvedRooms}]{$rejectedSuffix}{$noteSuffix}";
 
                 ActivityLog::record($request->user()->id, 'approve', 'booking', (string) $lockedBooking->id, $desc, $request->ip());
             } else {
+                $rejectNote = 'Semua ruangan ditolak oleh Kepala Lab.';
+                if ($notes) {
+                    $rejectNote = $notes;
+                }
                 $lockedBooking->update([
                     'status' => BookingStatus::REJECTED,
-                    'decision_note' => $notes ?: 'Semua ruangan ditolak oleh Kepala Lab.',
+                    'decision_note' => $rejectNote,
                 ]);
 
+                $reasonSuffix = '';
+                if ($notes) {
+                    $reasonSuffix = " Alasan: {$notes}";
+                }
                 ActivityLog::record(
                     $request->user()->id,
                     'reject',
                     'booking',
                     (string) $lockedBooking->id,
-                    'Semua ruangan ditolak oleh Kepala Lab.' . ($notes ? " Alasan: {$notes}" : ''),
+                    "Semua ruangan ditolak oleh Kepala Lab.{$reasonSuffix}",
                     $request->ip()
                 );
             }
@@ -293,7 +328,7 @@ class ApprovalController extends Controller
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedBooking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
 
-            $excludeId = (int) ($lockedBooking->type ?? 0) === BookingType::RESCHEDULE ? $lockedBooking->parent_booking_id : null;
+            $excludeId = $lockedBooking->rescheduleParentId();
 
             if ($data['status'] === 'approved') {
                 $this->ensureSlotLockFreeAndAvailable($detail, $excludeId);
@@ -314,7 +349,10 @@ class ApprovalController extends Controller
 
             $lockedBooking->touch();
 
-            $reasonSuffix = ! empty($data['notes']) ? " Alasan: {$data['notes']}" : '';
+            $reasonSuffix = '';
+            if (! empty($data['notes'])) {
+                $reasonSuffix = " Alasan: {$data['notes']}";
+            }
             ActivityLog::record(
                 $request->user()->id,
                 $action,
@@ -358,11 +396,20 @@ class ApprovalController extends Controller
             $approvedKeys = array_map('strval', (array) $request->input('approved_details', []));
         }
 
-        $toApprove = $pendingDetails->filter(fn (BookingDetail $d) => in_array($d->getRouteKey(), $approvedKeys, true));
-        $toReject = $pendingDetails->reject(fn (BookingDetail $d) => in_array($d->getRouteKey(), $approvedKeys, true));
+        $toApprove = $pendingDetails->filter(function (BookingDetail $d) use ($approvedKeys) {
+            return in_array($d->getRouteKey(), $approvedKeys, true);
+        });
+        $toReject = $pendingDetails->reject(function (BookingDetail $d) use ($approvedKeys) {
+            return in_array($d->getRouteKey(), $approvedKeys, true);
+        });
+
+        $notesRule = 'nullable';
+        if ($toReject->isNotEmpty()) {
+            $notesRule = 'required';
+        }
 
         $validated = $request->validate([
-            'notes' => [$toReject->isNotEmpty() ? 'required' : 'nullable', 'string', 'max:150'],
+            'notes' => [$notesRule, 'string', 'max:150'],
         ], [
             'notes.required' => 'Alasan penolakan wajib diisi apabila menolak sebagian atau seluruh ruangan.',
         ]);
@@ -382,10 +429,7 @@ class ApprovalController extends Controller
 
     private function ensureSlotLockFreeAndAvailable(BookingDetail $detail, ?int $excludeId): void
     {
-        BookingDetail::where('room_id', (string) $detail->room_id)
-            ->whereDate('booking_date', $detail->booking_date->toDateString())
-            ->lockForUpdate()
-            ->get();
+        BookingDetail::lockRoomDate($detail->room_id, $detail->booking_date->toDateString());
 
         $this->ensureNoBlockingQueueLock($detail);
 
@@ -398,7 +442,7 @@ class ApprovalController extends Controller
 
     private function cancelParentIfReschedule(Booking $booking): void
     {
-        if ((int) ($booking->type ?? 0) === BookingType::RESCHEDULE && $booking->parent) {
+        if ($booking->rescheduleParentId() !== null && $booking->parent) {
             $parent = $booking->parent;
             $parent->update(['status' => BookingStatus::CANCELLED]);
             $parent->details()->update(['status' => BookingDetailStatus::CANCELLED]);

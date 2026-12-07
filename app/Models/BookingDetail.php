@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
+use App\Models\Concerns\HasCompositePrimaryKey;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,6 +12,8 @@ use Illuminate\Support\Collection;
 
 class BookingDetail extends Model
 {
+    use HasCompositePrimaryKey;
+
     public const QUEUE_LOCK_HOURS = 24;
 
     protected $table = 'booking_detail';
@@ -52,32 +55,6 @@ class BookingDetail extends Model
     {
         $dt = Carbon::parse($value);
         $this->attributes['end_time'] = $dt->format('H:i:s');
-    }
-
-    public function fresh($with = [])
-    {
-        if (! $this->exists) {
-            return null;
-        }
-
-        $query = static::newModelQuery()->with(is_string($with) ? func_get_args() : $with);
-
-        return $this->setKeysForSaveQuery($query)->first();
-    }
-
-    public function refresh()
-    {
-        if (! $this->exists) {
-            return $this;
-        }
-
-        $fresh = $this->fresh();
-        if ($fresh) {
-            $this->setRawAttributes($fresh->getAttributes(), true);
-            $this->setRelations($fresh->getRelations());
-        }
-
-        return $this;
     }
 
     public function getRouteKey(): string
@@ -123,16 +100,6 @@ class BookingDetail extends Model
         ];
     }
 
-    protected function setKeysForSaveQuery($query)
-    {
-        $query->where('booking_id', '=', $this->getAttribute('booking_id'))
-              ->where('room_id', '=', $this->getAttribute('room_id'))
-              ->whereDate('booking_date', '=', $this->bookingDateString())
-              ->where('start_time', '=', $this->getAttribute('start_time'));
-
-        return $query;
-    }
-
     public function booking(): BelongsTo
     {
         return $this->belongsTo(Booking::class, 'booking_id');
@@ -143,9 +110,22 @@ class BookingDetail extends Model
         return $this->belongsTo(Room::class, 'room_id');
     }
 
+    public function statusValue(): int
+    {
+        if ($this->status instanceof BookingDetailStatus) {
+            return $this->status->value;
+        }
+
+        return (int) $this->status;
+    }
+
     public function getStatusLabelAttribute(): string
     {
-        return $this->status?->label() ?? 'Tidak Diketahui';
+        if ($this->status !== null) {
+            return $this->status->label();
+        }
+
+        return 'Tidak Diketahui';
     }
 
     public function getStartDatetimeAttribute(): Carbon
@@ -158,9 +138,6 @@ class BookingDetail extends Model
         return Carbon::parse($this->bookingDateString() . ' ' . $this->end_time);
     }
 
-    /**
-     * Membulatkan jam selesai kuliah ke atas ke blok 30 menit terdekat (misal 08:40 -> 09:00).
-     */
     public static function roundUpToBlock(string $timeStr, int $blockMinutes = 30): string
     {
         [$hour, $minute] = explode(':', substr($timeStr, 0, 5));
@@ -177,9 +154,6 @@ class BookingDetail extends Model
         return sprintf('%02d:%02d', $newHour, $newMinute);
     }
 
-    /**
-     * Mengecek apakah ruangan tersedia pada tanggal & rentang jam tertentu.
-     */
     public static function isSlotAvailable(
         string|int $roomId,
         Carbon $start,
@@ -209,7 +183,6 @@ class BookingDetail extends Model
             return false;
         }
 
-        // Jadwal kuliah aktif (Senin-Sabtu) memblokir slot hingga pembulatan blok 30 menit ke atas
         $activeSessions = ScheduleSession::activeForRoomOnDate((string) $roomId, $dateStr);
 
         foreach ($activeSessions as $session) {
@@ -224,9 +197,6 @@ class BookingDetail extends Model
         return true;
     }
 
-    /**
-     * Daftar rentang jam yang tidak tersedia (kuliah aktif + peminjaman disetujui) pada satu tanggal.
-     */
     public static function unavailableRangesForDate(string|int $roomId, Carbon $date): Collection
     {
         $ranges = collect();
@@ -262,15 +232,14 @@ class BookingDetail extends Model
         return $ranges;
     }
 
-    /**
-     * Daftar rentang jam yang masih berstatus antrean menunggu persetujuan pada satu tanggal.
-     */
     public static function pendingRangesForDate(string|int $roomId, Carbon $date): Collection
     {
         $pendingBookings = static::where('room_id', (string) $roomId)
             ->whereDate('booking_date', $date->toDateString())
             ->where('status', BookingDetailStatus::PENDING)
-            ->whereHas('booking', fn ($q) => $q->whereIn('status', [BookingStatus::PENDING_KAPRODI, BookingStatus::PENDING_KALAB]))
+            ->whereHas('booking', function ($q) {
+                $q->whereIn('status', self::pendingParentStatuses());
+            })
             ->get();
 
         $ranges = collect();
@@ -294,17 +263,14 @@ class BookingDetail extends Model
             ->where('start_time', '<', $this->end_time)
             ->where('end_time', '>', $this->start_time)
             ->where('booking_id', '<', $this->booking_id)
-            ->whereHas('booking', fn ($q) => $q->whereIn('status', [BookingStatus::PENDING_KAPRODI, BookingStatus::PENDING_KALAB]))
+            ->whereHas('booking', function ($q) {
+                $q->whereIn('status', self::pendingParentStatuses());
+            })
             ->count();
 
         return $earlierCount + 1;
     }
 
-    /**
-     * Mengecek apakah slot ini masih terkunci eksklusif oleh pengajuan lebih awal dalam batas 24 jam.
-     *
-     * @return array{blocking_booking_id: int, blocking_requester: string, locked_until: \Carbon\Carbon}|null
-     */
     public function blockingQueueLock(): ?array
     {
         $blocker = static::with('booking.user')
@@ -315,7 +281,7 @@ class BookingDetail extends Model
             ->where('end_time', '>', $this->start_time)
             ->where('booking_id', '<', $this->booking_id)
             ->whereHas('booking', function ($q) {
-                $q->whereIn('status', [BookingStatus::PENDING_KAPRODI, BookingStatus::PENDING_KALAB])
+                $q->whereIn('status', self::pendingParentStatuses())
                   ->where('created_at', '>', now()->subHours(self::QUEUE_LOCK_HOURS));
             })
             ->orderBy('booking_id')
@@ -325,10 +291,31 @@ class BookingDetail extends Model
             return null;
         }
 
+        $requesterName = 'Pemohon Sebelumnya';
+        if ($blocker->booking && $blocker->booking->requester_name) {
+            $requesterName = $blocker->booking->requester_name;
+        }
+
         return [
             'blocking_booking_id' => (int) $blocker->booking_id,
-            'blocking_requester' => $blocker->booking?->requester_name ?? 'Pemohon Sebelumnya',
+            'blocking_requester' => $requesterName,
             'locked_until' => $blocker->booking->created_at->copy()->addHours(self::QUEUE_LOCK_HOURS),
+        ];
+    }
+
+    public static function lockRoomDate(string|int $roomId, string $dateStr): void
+    {
+        static::where('room_id', (string) $roomId)
+            ->whereDate('booking_date', $dateStr)
+            ->lockForUpdate()
+            ->get();
+    }
+
+    private static function pendingParentStatuses(): array
+    {
+        return [
+            BookingStatus::PENDING_KAPRODI,
+            BookingStatus::PENDING_KALAB,
         ];
     }
 

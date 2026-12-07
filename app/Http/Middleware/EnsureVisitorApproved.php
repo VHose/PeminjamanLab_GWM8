@@ -4,38 +4,40 @@ namespace App\Http\Middleware;
 
 use App\Models\User;
 use Closure;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 class EnsureVisitorApproved
 {
-    /**
-     * Handle an incoming request.
-     */
-    public function handle(Request $request, Closure $next): Response
+    public static function handleExpiredVisitorSession(Request $request, string $message): RedirectResponse
     {
-        $user = $request->user();
+        if (Auth::check()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
+        User::purgeExpiredUnverifiedVisitors();
+
+        return redirect()->route('register')->with('error', $message);
+    }
+
+    public static function checkAccess(Request $request, ?User $user): ?RedirectResponse
+    {
         if (! $user) {
             return redirect()->route('login');
         }
 
-        // Akun internal (Admin, Kalab, Kaprodi, Dosen, Staflab) dikecualikan
         if ($user->isInternal()) {
-            return $next($request);
+            return null;
         }
 
-        // Tahap 1: Verifikasi Email (maksimal 24 jam)
         if (! $user->hasVerifiedEmail()) {
             if ($user->isExpiredUnverifiedVisitor()) {
-                Auth::logout();
-                $request->session()->invalidate();
-                $request->session()->regenerateToken();
-                User::purgeExpiredUnverifiedVisitors();
-
-                return redirect()->route('register')->with(
-                    'error',
+                return self::handleExpiredVisitorSession(
+                    $request,
                     'Masa verifikasi email (24 jam) telah berakhir dan pendaftaran akun Anda dibatalkan otomatis. Silakan daftar kembali.'
                 );
             }
@@ -46,7 +48,6 @@ class EnsureVisitorApproved
             );
         }
 
-        // Tahap 2: Persetujuan Manual Kalab / Staf Lab
         if ($user->status === 'rejected') {
             return redirect()->route('bookings.index')->with(
                 'error',
@@ -59,6 +60,16 @@ class EnsureVisitorApproved
                 'warning',
                 'Akun Anda saat ini masih berstatus "Menunggu Persetujuan" dari Kepala Lab / Staf Lab. Anda belum dapat mengajukan peminjaman laboratorium sampai akun Anda disetujui.'
             );
+        }
+
+        return null;
+    }
+
+    public function handle(Request $request, Closure $next): Response
+    {
+        $redirect = self::checkAccess($request, $request->user());
+        if ($redirect !== null) {
+            return $redirect;
         }
 
         return $next($request);

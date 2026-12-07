@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasCompositePrimaryKey;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PeriodHoliday extends Model
 {
+    use HasCompositePrimaryKey;
+
     protected $table = 'period_holiday';
 
     public $timestamps = false;
@@ -29,19 +32,6 @@ class PeriodHoliday extends Model
             'start_date' => 'date',
             'end_date' => 'date',
         ];
-    }
-
-    protected function setKeysForSaveQuery($query)
-    {
-        $startDate = $this->getAttribute('start_date');
-        if ($startDate instanceof \DateTimeInterface) {
-            $startDate = $startDate->format('Y-m-d');
-        }
-
-        $query->where('period_id', '=', $this->getAttribute('period_id'))
-              ->whereDate('start_date', '=', $startDate);
-
-        return $query;
     }
 
     public function period(): BelongsTo

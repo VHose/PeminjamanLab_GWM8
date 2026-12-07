@@ -21,11 +21,17 @@ class DashboardController extends Controller
     public function __invoke(Request $request): View
     {
         $allPeriods = Period::with('holidays')->orderByDesc('start_date')->get();
-        $defaultPeriod = $allPeriods->firstWhere('is_active', true) ?: $allPeriods->first();
+        $defaultPeriod = $allPeriods->firstWhere('is_active', true);
+        if (! $defaultPeriod) {
+            $defaultPeriod = $allPeriods->first();
+        }
         $selectedPeriodId = $request->query('period_id');
 
         if ($selectedPeriodId) {
-            $period = $allPeriods->firstWhere('id', $selectedPeriodId) ?: $defaultPeriod;
+            $period = $allPeriods->firstWhere('id', $selectedPeriodId);
+            if (! $period) {
+                $period = $defaultPeriod;
+            }
         } else {
             $period = $defaultPeriod;
         }
@@ -33,7 +39,10 @@ class DashboardController extends Controller
         $today = now();
         [$calendarsByPeriod, $kuliahWeekByMeeting, $defaultWeekByPeriod] = $this->buildCalendarContext($allPeriods, $today);
 
-        $calendar = $period ? ($calendarsByPeriod[$period->id] ?? []) : [];
+        $calendar = [];
+        if ($period && isset($calendarsByPeriod[$period->id])) {
+            $calendar = $calendarsByPeriod[$period->id];
+        }
         $selectedWeek = null;
         if ($period && ! empty($calendar)) {
             $defaultIdx = $defaultWeekByPeriod[$period->id] ?? 1;
@@ -48,9 +57,12 @@ class DashboardController extends Controller
 
         $selectedRoomId = $request->query('room_id');
         $allRooms = Room::where('is_active', true)->orderBy('id')->get();
-        $rooms = $selectedRoomId ? $allRooms->where('id', $selectedRoomId) : $allRooms;
+        if ($selectedRoomId) {
+            $rooms = $allRooms->where('id', $selectedRoomId);
+        } else {
+            $rooms = $allRooms;
+        }
 
-        // Dosen & Kaprodi tetap bisa melihat sesi libur secara view-only; hanya Admin/Kalab/Staf Lab yang bisa mengubah jadwal
         $user = $request->user();
         $canSeeInactiveSessions = false;
         $isAdminOrLabStaff = false;
@@ -67,7 +79,10 @@ class DashboardController extends Controller
         $isInternal = $user && $user->isInternal($period?->id);
         $targetDateStr = $date->toDateString();
         $checkInitialDay = ($period && $selectedWeek && $day >= 1 && $day <= 6);
-        $selectedPeriodInt = $period ? (int) $period->id : 0;
+        $selectedPeriodInt = 0;
+        if ($period) {
+            $selectedPeriodInt = (int) $period->id;
+        }
 
         $holidayDatesByPeriod = [];
         foreach ($allPeriods as $p) {
@@ -112,27 +127,28 @@ class DashboardController extends Controller
                 ->count();
         }
 
-        $defaultCal = $defaultPeriod ? ($calendarsByPeriod[$defaultPeriod->id] ?? []) : [];
-        $defaultWeekIdx = $defaultPeriod ? ($defaultWeekByPeriod[$defaultPeriod->id] ?? 1) : 1;
-        $defaultWeekObj = collect($defaultCal)->firstWhere('week_index', $defaultWeekIdx) ?? ($defaultCal[0] ?? null);
+        $defaultCal = [];
+        $defaultWeekIdx = 1;
+        if ($defaultPeriod) {
+            $defaultCal = $calendarsByPeriod[$defaultPeriod->id] ?? [];
+            $defaultWeekIdx = $defaultWeekByPeriod[$defaultPeriod->id] ?? 1;
+        }
+        $defaultWeekObj = collect($defaultCal)->firstWhere('week_index', $defaultWeekIdx);
+        if (! $defaultWeekObj) {
+            $defaultWeekObj = $defaultCal[0] ?? null;
+        }
         $defaultHomeDay = $this->resolveDefaultHomeDay($defaultWeekObj, $today);
 
         $frontendPeriods = $this->buildFrontendPeriods($allPeriods, $calendarsByPeriod, $defaultWeekByPeriod);
-        $frontendRooms = $allRooms->map(fn (Room $r) => [
-            'id' => $r->id,
-            'name' => $r->name,
-            'label' => $r->labelWithCapacity(),
-        ])->values()->all();
+        $frontendRooms = $this->formatRoomOptions($allRooms);
 
-        $minBookingDatetime = $isInternal
-            ? now()->format('Y-m-d H:i')
-            : now()->startOfDay()->addDays(2)->format('Y-m-d 00:00');
+        if ($isInternal) {
+            $minBookingDatetime = now()->format('Y-m-d H:i');
+        } else {
+            $minBookingDatetime = now()->startOfDay()->addDays(2)->format('Y-m-d 00:00');
+        }
 
-        $initialVisibleRooms = $rooms->map(fn (Room $r) => [
-            'id' => $r->id,
-            'name' => $r->name,
-            'label' => $r->labelWithCapacity(),
-        ])->values()->all();
+        $initialVisibleRooms = $this->formatRoomOptions($rooms);
 
         $initialDayBookings = [];
         foreach ($frontendBookings as $fb) {
@@ -151,12 +167,17 @@ class DashboardController extends Controller
             $minBookingDatetime
         );
 
+        $defaultPeriodStr = '';
+        if ($defaultPeriod) {
+            $defaultPeriodStr = (string) $defaultPeriod->id;
+        }
+
         $scheduleFrontendPayload = base64_encode(json_encode([
             'is_internal' => (bool) $isInternal,
             'can_see_inactive' => (bool) $canSeeInactiveSessions,
             'min_booking_datetime' => $minBookingDatetime,
             'default_state' => [
-                'period_id' => $defaultPeriod ? (string) $defaultPeriod->id : '',
+                'period_id' => $defaultPeriodStr,
                 'week' => (int) $defaultWeekIdx,
                 'day' => (int) $defaultHomeDay,
                 'room_id' => '',
@@ -294,7 +315,11 @@ class DashboardController extends Controller
             $isGabungByScheduleId[$sId] = stripos($sc->course?->name ?? '', 'Gabung') !== false;
             $groupedSchedules[$gk][] = $sc;
 
-            $typeInt = $sc->type instanceof ScheduleType ? $sc->type->value : (int) $sc->type;
+            if ($sc->type instanceof ScheduleType) {
+                $typeInt = $sc->type->value;
+            } else {
+                $typeInt = (int) $sc->type;
+            }
             $typesByPeriodCourse["{$sc->period_id}|{$sc->course_id}"][$typeInt] = true;
         }
 
@@ -307,16 +332,24 @@ class DashboardController extends Controller
 
             foreach ($schedGroup as $sc) {
                 $hasBothTypes = count($typesByPeriodCourse["{$sc->period_id}|{$sc->course_id}"] ?? []) > 1;
+                $parentRoom = '-';
+                if ($sc->room) {
+                    $parentRoom = $sc->room->labelWithCapacity();
+                }
+                $lecturerName = '';
+                if ($isInternal && $sc->lecturer) {
+                    $lecturerName = $sc->lecturer->name;
+                }
                 $schedulesMap[(int) $sc->id] = [
                     'period_id' => (int) $sc->period_id,
                     'combined_ids' => $combinedIds,
-                    'parent_room' => $sc->room ? $sc->room->labelWithCapacity() : '-',
+                    'parent_room' => $parentRoom,
                     'parent_start' => substr($sc->start_time ?? '', 0, 5),
                     'parent_end' => substr($sc->end_time ?? '', 0, 5),
                     'course_name' => $sc->displayCourseName($hasBothTypes),
                     'class_code' => $sc->class_code ?? '',
                     'color_hex' => $sc->course?->studyProgram?->color_hex ?? '#E2E3E5',
-                    'lecturer_name' => ($isInternal && $sc->lecturer) ? $sc->lecturer->name : '',
+                    'lecturer_name' => $lecturerName,
                     'can_manage' => $isAdminOrLabStaff,
                 ];
             }
@@ -367,22 +400,51 @@ class DashboardController extends Controller
             $defaultDateStr = $kuliahWeekByMeeting[$pId][$wNo]['days'][$dayIdx]['date'] ?? $curDateStr;
             $isActiveBool = (bool) $s->is_active;
 
-            // Saat tanggal termasuk Hari Libur Akademik (period_holiday), jadwal kuliah tidak ditampilkan di grid
             if (! $isActiveBool && isset($holidayDatesByPeriod[$pId][$curDateStr])) {
                 continue;
             }
 
-            $effRoom = ($s->room_id !== null && $s->room_id !== '') ? $s->room_id : $sc->room_id;
-            $effStart = substr(($s->start_time ?: $sc->start_time), 0, 5);
-            $effEnd = substr(($s->end_time ?: $sc->end_time), 0, 5);
+            if ($s->room_id !== null && $s->room_id !== '') {
+                $effRoom = $s->room_id;
+            } else {
+                $effRoom = $sc->room_id;
+            }
+
+            $rawEffStart = $sc->start_time;
+            if ($s->start_time) {
+                $rawEffStart = $s->start_time;
+            }
+            $effStart = substr($rawEffStart, 0, 5);
+
+            $rawEffEnd = $sc->end_time;
+            if ($s->end_time) {
+                $rawEffEnd = $s->end_time;
+            }
+            $effEnd = substr($rawEffEnd, 0, 5);
+
             $ovRoom = $s->room_id ?? '';
-            $ovStart = $s->start_time ? substr($s->start_time, 0, 5) : '';
-            $ovEnd = $s->end_time ? substr($s->end_time, 0, 5) : '';
+            $ovStart = '';
+            if ($s->start_time) {
+                $ovStart = substr($s->start_time, 0, 5);
+            }
+            $ovEnd = '';
+            if ($s->end_time) {
+                $ovEnd = substr($s->end_time, 0, 5);
+            }
             $noteStr = $s->note ?? '';
 
-            $tuple = [$sId, $wNo, $curDateStr, $isActiveBool ? 1 : 0, $effRoom, $effStart, $effEnd];
+            $isActiveInt = 0;
+            if ($isActiveBool) {
+                $isActiveInt = 1;
+            }
+
+            $tuple = [$sId, $wNo, $curDateStr, $isActiveInt, $effRoom, $effStart, $effEnd];
             if ($defaultDateStr !== $curDateStr || $ovRoom !== '' || $ovStart !== '' || $ovEnd !== '' || $noteStr !== '') {
-                $tuple[] = $defaultDateStr !== $curDateStr ? $defaultDateStr : '';
+                $tupleDateDiff = '';
+                if ($defaultDateStr !== $curDateStr) {
+                    $tupleDateDiff = $defaultDateStr;
+                }
+                $tuple[] = $tupleDateDiff;
                 $tuple[] = $ovRoom;
                 $tuple[] = $ovStart;
                 $tuple[] = $ovEnd;
@@ -438,7 +500,11 @@ class DashboardController extends Controller
         $items = [];
         foreach ($allBookings as $b) {
             $rawName = $b->booking->pic_name ?? $b->booking->user?->name ?? 'Peminjam';
-            $displayRequester = $isInternal ? $rawName : $this->maskRequesterName((string) $rawName);
+            if ($isInternal) {
+                $displayRequester = $rawName;
+            } else {
+                $displayRequester = $this->maskRequesterName((string) $rawName);
+            }
 
             $items[] = [
                 'key' => "bk_{$b->booking_id}_{$b->room_id}_{$b->start_time}",
@@ -457,7 +523,10 @@ class DashboardController extends Controller
     private function maskRequesterName(string $rawName): string
     {
         $cleanName = preg_replace('/\s*\([^)]*\)?/', '', $rawName);
-        $words = preg_split('/\s+/u', trim((string) $cleanName), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = preg_split('/\s+/u', trim((string) $cleanName), -1, PREG_SPLIT_NO_EMPTY);
+        if ($words === false) {
+            $words = [];
+        }
         $initials = [];
 
         foreach ($words as $w) {
@@ -466,7 +535,25 @@ class DashboardController extends Controller
             }
         }
 
-        return 'Peminjaman oleh ' . (! empty($initials) ? implode('.', $initials) : 'pemohon');
+        if (! empty($initials)) {
+            return 'Peminjaman oleh ' . implode('.', $initials);
+        }
+
+        return 'Peminjaman oleh pemohon';
+    }
+
+    private function formatRoomOptions(iterable $roomCollection): array
+    {
+        $items = [];
+        foreach ($roomCollection as $room) {
+            $items[] = [
+                'id' => $room->id,
+                'name' => $room->name,
+                'label' => $room->labelWithCapacity(),
+            ];
+        }
+
+        return $items;
     }
 
     private function buildTimeSlots(): array
@@ -509,10 +596,16 @@ class DashboardController extends Controller
                     ];
                 }
 
+                if ($w['type'] instanceof WeekType) {
+                    $typeValue = $w['type']->value;
+                } else {
+                    $typeValue = (string) $w['type'];
+                }
+
                 $formattedWeeks[] = [
                     'week_index' => $w['week_index'],
                     'label' => $w['label'],
-                    'type' => $w['type'] instanceof WeekType ? $w['type']->value : (string) $w['type'],
+                    'type' => $typeValue,
                     'start_date' => $w['start_date'],
                     'saturday_date' => $w['saturday_date'],
                     'days' => $days,

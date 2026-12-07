@@ -21,7 +21,6 @@ class ResetSchedulesCommand extends Command
             $this->info("Jadwal untuk periode ID {$periodId} berhasil dikosongkan.");
         } else {
             DB::table('schedule_session')->truncate();
-            // Nonaktifkan sementara foreign key checks agar truncate tabel schedule bersih
             DB::statement('SET FOREIGN_KEY_CHECKS=0;');
             DB::table('schedule')->truncate();
             DB::statement('SET FOREIGN_KEY_CHECKS=1;');

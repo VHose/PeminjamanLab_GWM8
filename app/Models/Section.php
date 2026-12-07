@@ -2,9 +2,6 @@
 
 namespace App\Models;
 
-/**
- * Backward compatibility alias for Schedule
- */
 class Section extends Schedule
 {
     protected $table = 'schedule';
@@ -40,9 +37,12 @@ class Section extends Schedule
         $this->attributes['type'] = $value;
     }
 
-    /** Map legacy attribute name */
     public function getScheduleTypeAttribute()
     {
-        return $this->type?->value ?? 0;
+        if ($this->type) {
+            return $this->type->value;
+        }
+
+        return 0;
     }
 }

@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\Course;
-use App\Models\Period;
 use App\Models\Room;
 use App\Models\StudyProgram;
 use Illuminate\Database\Eloquent\Model;
@@ -50,15 +49,23 @@ class MasterController extends Controller
 
         if ($search) {
             if ($type === 'rooms') {
-                $roomsQuery->where(fn ($q) => $q->where('id', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"));
+                $roomsQuery->where(function ($q) use ($search) {
+                    $q->where('id', 'like', "%{$search}%")
+                        ->orWhere('name', 'like', "%{$search}%");
+                });
             } elseif ($type === 'courses') {
                 $coursesQuery->where(function ($q) use ($search) {
                     $q->where('id', 'like', "%{$search}%")
                         ->orWhere('name', 'like', "%{$search}%")
-                        ->orWhereHas('studyProgram', fn ($sp) => $sp->where('name', 'like', "%{$search}%"));
+                        ->orWhereHas('studyProgram', function ($sp) use ($search) {
+                            $sp->where('name', 'like', "%{$search}%");
+                        });
                 });
             } elseif ($type === 'study-programs') {
-                $studyProgramsQuery->where(fn ($q) => $q->where('id', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"));
+                $studyProgramsQuery->where(function ($q) use ($search) {
+                    $q->where('id', 'like', "%{$search}%")
+                        ->orWhere('name', 'like', "%{$search}%");
+                });
             }
         }
 
@@ -92,27 +99,7 @@ class MasterController extends Controller
     public function store(Request $request, string $type): RedirectResponse
     {
         $config = $this->config($type);
-
-        $rules = match ($type) {
-            'study-programs' => [
-                'id' => ['required', 'string', 'max:5', 'unique:study_program,id'],
-                'name' => ['required', 'string', 'max:50', 'unique:study_program,name'],
-                'color_hex' => ['required', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-                'is_active' => ['nullable', 'boolean'],
-            ],
-            'rooms' => [
-                'id' => ['required', 'string', 'max:8', 'unique:room,id'],
-                'name' => ['required', 'string', 'max:25'],
-                'capacity' => ['nullable', 'integer', 'min:1', 'max:200'],
-                'is_active' => ['nullable', 'boolean'],
-            ],
-            'courses' => [
-                'id' => ['required', 'string', 'max:12', 'unique:course,id'],
-                'study_program_id' => ['required', 'exists:study_program,id'],
-                'name' => ['required', 'string', 'max:80'],
-                'is_active' => ['nullable', 'boolean'],
-            ],
-        };
+        $rules = $this->validationRules($type);
 
         $validated = $request->validate($rules);
         $validated['is_active'] = $request->boolean('is_active', true);
@@ -144,24 +131,7 @@ class MasterController extends Controller
     {
         $config = $this->config($type);
         $record = $config['model']::findOrFail($id);
-
-        $rules = match ($type) {
-            'study-programs' => [
-                'name' => ['required', 'string', 'max:50', Rule::unique('study_program', 'name')->ignore($record->id, 'id')],
-                'color_hex' => ['required', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-                'is_active' => ['nullable', 'boolean'],
-            ],
-            'rooms' => [
-                'name' => ['required', 'string', 'max:25'],
-                'capacity' => ['nullable', 'integer', 'min:1', 'max:200'],
-                'is_active' => ['nullable', 'boolean'],
-            ],
-            'courses' => [
-                'study_program_id' => ['required', 'exists:study_program,id'],
-                'name' => ['required', 'string', 'max:60'],
-                'is_active' => ['nullable', 'boolean'],
-            ],
-        };
+        $rules = $this->validationRules($type, $record);
 
         $validated = $request->validate($rules);
         $validated['is_active'] = $request->boolean('is_active', true);
@@ -213,7 +183,11 @@ class MasterController extends Controller
 
         $record->update(['is_active' => ! $record->is_active]);
 
-        $statusStr = $record->is_active ? 'mengaktifkan' : 'menonaktifkan';
+        if ($record->is_active) {
+            $statusStr = 'mengaktifkan';
+        } else {
+            $statusStr = 'menonaktifkan';
+        }
 
         ActivityLog::record(
             $request->user()->id,
@@ -227,20 +201,87 @@ class MasterController extends Controller
         return redirect()->route('master.index', $type)->with('success', "Status aktif data {$config['label']} berhasil diubah.");
     }
 
+    private function validationRules(string $type, ?Model $record = null): array
+    {
+        if ($type === 'study-programs') {
+            $nameUniqueRule = Rule::unique('study_program', 'name');
+            if ($record !== null) {
+                $nameUniqueRule = $nameUniqueRule->ignore($record->id, 'id');
+            }
+
+            $rules = [
+                'name' => ['required', 'string', 'max:50', $nameUniqueRule],
+                'color_hex' => ['required', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+                'is_active' => ['nullable', 'boolean'],
+            ];
+
+            if ($record === null) {
+                $rules['id'] = ['required', 'string', 'max:5', 'unique:study_program,id'];
+            }
+
+            return $rules;
+        }
+
+        if ($type === 'rooms') {
+            $rules = [
+                'name' => ['required', 'string', 'max:25'],
+                'capacity' => ['nullable', 'integer', 'min:1', 'max:200'],
+                'is_active' => ['nullable', 'boolean'],
+            ];
+
+            if ($record === null) {
+                $rules['id'] = ['required', 'string', 'max:8', 'unique:room,id'];
+            }
+
+            return $rules;
+        }
+
+        $courseNameMax = 'max:60';
+        if ($record === null) {
+            $courseNameMax = 'max:80';
+        }
+
+        $rules = [
+            'study_program_id' => ['required', 'exists:study_program,id'],
+            'name' => ['required', 'string', $courseNameMax],
+            'is_active' => ['nullable', 'boolean'],
+        ];
+
+        if ($record === null) {
+            $rules['id'] = ['required', 'string', 'max:12', 'unique:course,id'];
+        }
+
+        return $rules;
+    }
+
     private function usageReason(string $type, Model $record): ?string
     {
-        return match ($type) {
-            'rooms' => ($record->schedules()->exists() || $record->scheduleSessions()->exists() || $record->bookingDetails()->exists())
-                ? 'Ruangan tidak dapat dihapus karena sudah pernah digunakan pada jadwal atau peminjaman ruangan.'
-                : null,
-            'courses' => $record->schedules()->exists()
-                ? 'Mata kuliah tidak dapat dihapus karena sudah pernah digunakan pada jadwal kelas.'
-                : null,
-            'study-programs' => ($record->courses()->exists() || $record->users()->exists())
-                ? 'Program studi tidak dapat dihapus karena masih digunakan pada data mata kuliah atau pengguna.'
-                : null,
-            default => null,
-        };
+        if ($type === 'rooms') {
+            $inUse = $record->schedules()->exists()
+                || $record->scheduleSessions()->exists()
+                || $record->bookingDetails()->exists();
+            if ($inUse) {
+                return 'Ruangan tidak dapat dihapus karena sudah pernah digunakan pada jadwal atau peminjaman ruangan.';
+            }
+
+            return null;
+        }
+
+        if ($type === 'courses') {
+            if ($record->schedules()->exists()) {
+                return 'Mata kuliah tidak dapat dihapus karena sudah pernah digunakan pada jadwal kelas.';
+            }
+
+            return null;
+        }
+
+        if ($type === 'study-programs') {
+            if ($record->courses()->exists() || $record->users()->exists()) {
+                return 'Program studi tidak dapat dihapus karena masih digunakan pada data mata kuliah atau pengguna.';
+            }
+        }
+
+        return null;
     }
 
     private function config(string $type): array

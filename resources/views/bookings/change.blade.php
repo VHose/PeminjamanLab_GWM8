@@ -27,8 +27,15 @@
                     </thead>
                     <tbody>
                         @foreach($booking->details as $rb)
+                            @php
+                                if ($rb->room) {
+                                    $rbRoomLabel = $rb->room->labelWithCapacity();
+                                } else {
+                                    $rbRoomLabel = $rb->room_id ?? '-';
+                                }
+                            @endphp
                             <tr>
-                                <td class="fw-bold">{{ $rb->room ? $rb->room->labelWithCapacity() : ($rb->room_id ?? '-') }}</td>
+                                <td class="fw-bold">{{ $rbRoomLabel }}</td>
                                 <td>{{ $rb->start_datetime->format('d/m/Y') }}</td>
                                 <td>{{ $rb->start_datetime->format('H:i') }} - {{ $rb->end_datetime->format('H:i') }}</td>
                                 <td><span class="badge text-bg-success">Disetujui</span></td>
@@ -49,14 +56,27 @@
                     <h2 class="h5 fw-bold mb-0">1. Data Peminjam & Alasan Perubahan</h2>
                 </div>
                 <div class="card-body">
+                    @php
+                        $picNameDefault = $booking->pic_name;
+                        if (!$picNameDefault) {
+                            $picNameDefault = $booking->requester_name;
+                        }
+                        if (!$picNameDefault && $booking->user) {
+                            $picNameDefault = $booking->user->name;
+                        }
+                        $picPhoneDefault = $booking->pic_phone;
+                        if (!$picPhoneDefault && $booking->user) {
+                            $picPhoneDefault = $booking->user->phone;
+                        }
+                    @endphp
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Nama Peminjam / Penanggung Jawab <span class="text-danger">*</span></label>
-                            <input class="form-control" name="pic_name" maxlength="70" value="{{ old('pic_name', $booking->pic_name ?: ($booking->requester_name ?: ($booking->user?->name ?? ''))) }}" required>
+                            <input class="form-control" name="pic_name" maxlength="70" value="{{ old('pic_name', $picNameDefault ?? '') }}" required>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Kontak PIC (Telepon / WA) <span class="text-danger">*</span></label>
-                            <input class="form-control" name="pic_phone" maxlength="15" value="{{ old('pic_phone', $booking->pic_phone ?: ($booking->user?->phone ?? '')) }}" placeholder="08xxxxxxxxxx" required>
+                            <input class="form-control" name="pic_phone" maxlength="15" value="{{ old('pic_phone', $picPhoneDefault ?? '') }}" placeholder="08xxxxxxxxxx" required>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold">Tujuan Kegiatan <span class="text-danger">*</span></label>
@@ -94,7 +114,11 @@
                                 </div>
                                 @php
                                     $isInternalUser = auth()->user()->isInternal();
-                                    $minDateObj = $isInternalUser ? now()->startOfDay() : now()->startOfDay()->addDays(2);
+                                    if ($isInternalUser) {
+                                        $minDateObj = now()->startOfDay();
+                                    } else {
+                                        $minDateObj = now()->startOfDay()->addDays(2);
+                                    }
                                     $minDateStr = $minDateObj->toDateString();
                                     $minDateLabel = $minDateObj->translatedFormat('l, d F Y');
                                 @endphp
@@ -152,6 +176,7 @@
 </div>
 
 @push('scripts')
+@include('partials.booking-slot-helpers')
 <script>
 const isInternalUser = @json($isInternalUser);
 const minDateStr = @json($minDateStr);
@@ -159,31 +184,10 @@ const minDateLabel = @json($minDateLabel);
 const todayStr = @json(now()->toDateString());
 const currentTimeStr = @json(now()->format('H:i'));
 
-const standardSlots = [];
-for (let h = 7; h <= 21; h++) {
-    standardSlots.push((h < 10 ? '0' : '') + h + ':00');
-    standardSlots.push((h < 10 ? '0' : '') + h + ':30');
-}
-standardSlots.push('22:00');
+const standardSlots = window.buildStandardLabSlots();
 
 function updateSlotTitles() {
-    const items = document.querySelectorAll('.slot-item');
-    items.forEach((item, index) => {
-        item.setAttribute('data-index', index);
-        item.querySelector('.slot-title').textContent = `Ruangan Pengganti #${index + 1}`;
-        const removeBtn = item.querySelector('.btn-remove-slot');
-        if (items.length > 1) {
-            removeBtn.style.display = 'inline-block';
-        } else {
-            removeBtn.style.display = 'none';
-        }
-
-        item.querySelector('.room-select').name = `slots[${index}][room_id]`;
-        item.querySelector('.date-input').name = `slots[${index}][date]`;
-        item.querySelector('.start-time-select').name = `slots[${index}][start]`;
-        item.querySelector('.end-time-select').name = `slots[${index}][end]`;
-    });
-    updatePreviews();
+    window.syncBookingSlotRows('Ruangan Pengganti #', updatePreviews);
 }
 
 async function loadAvailability(slotItem) {
@@ -196,37 +200,8 @@ async function loadAvailability(slotItem) {
     const roomId = roomSelect.value;
     const dateVal = dateInput.value;
 
-    if (!dateVal) {
-        startSelect.disabled = true;
-        endSelect.disabled = true;
-        startSelect.innerHTML = '<option value="">Pilih Jam</option>';
-        endSelect.innerHTML = '<option value="">Pilih Jam</option>';
-        alertBox.style.display = 'none';
-        updatePreviews();
-        return;
-    }
-
-    // Cek Hari Minggu
-    const dateObj = new Date(dateVal + 'T00:00:00');
-    if (dateObj.getDay() === 0) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = '<i class="bi bi-x-circle-fill me-1"></i> Laboratorium tutup pada hari Minggu. Silakan pilih hari Senin - Sabtu.';
-        alertBox.style.display = 'block';
-        startSelect.disabled = true;
-        endSelect.disabled = true;
-        updatePreviews();
-        return;
-    }
-
-    // Cek batas minimal tanggal (H-2 kalender untuk Visitor; hari ini untuk Internal)
-    if (dateVal < minDateStr) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = isInternalUser
-            ? '<i class="bi bi-exclamation-triangle-fill me-1"></i> Tanggal peminjaman tidak boleh di masa lalu.'
-            : `<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal H-2. Paling cepat tanggal <strong>${minDateLabel}</strong>.`;
-        alertBox.style.display = 'block';
-        startSelect.disabled = true;
-        endSelect.disabled = true;
+    const isDateValid = window.validateBookingSlotDate(slotItem, dateVal, isInternalUser, minDateStr, minDateLabel, true);
+    if (!isDateValid) {
         updatePreviews();
         return;
     }
@@ -260,7 +235,9 @@ async function loadAvailability(slotItem) {
 }
 
 function isSlotBlocked(slotTime, unavailableList) {
-    return unavailableList.some(item => slotTime >= item.start && slotTime < item.end);
+    return unavailableList.some(function (item) {
+        return slotTime >= item.start && slotTime < item.end;
+    });
 }
 
 function populateStartTimes(slotItem) {
@@ -277,15 +254,21 @@ function populateStartTimes(slotItem) {
     endSelect.disabled = true;
 
     let availableCount = 0;
-    standardSlots.slice(0, -1).forEach(slotTime => {
+    standardSlots.slice(0, -1).forEach(function (slotTime) {
         if (isInternalUser && dateVal === todayStr && slotTime <= currentTimeStr) {
             return;
         }
         if (!isSlotBlocked(slotTime, unavailable)) {
-            const isPendingSlot = pending.some(p => slotTime >= p.start && slotTime < p.end);
+            const isPendingSlot = pending.some(function (p) {
+                return slotTime >= p.start && slotTime < p.end;
+            });
             const opt = document.createElement('option');
             opt.value = slotTime;
-            opt.textContent = isPendingSlot ? `${slotTime} (Antrian)` : slotTime;
+            if (isPendingSlot) {
+                opt.textContent = slotTime + ' (Antrian)';
+            } else {
+                opt.textContent = slotTime;
+            }
             startSelect.appendChild(opt);
             availableCount++;
         }
@@ -343,7 +326,9 @@ function populateEndTimes(slotItem) {
 
     endSelect.disabled = false;
 
-    const hasPending = pending.some(p => startTime < p.end && nextBlockedTime > p.start);
+    const hasPending = pending.some(function (p) {
+        return startTime < p.end && nextBlockedTime > p.start;
+    });
     if (hasPending) {
         alertBox.className = 'alert alert-secondary p-2 small mt-2';
         alertBox.textContent = 'Jam yang Anda pilih bersinggungan dengan pengajuan berstatus pending. Pengajuan perubahan ini akan masuk ke antrian selanjutnya.';
@@ -361,13 +346,17 @@ function updatePreviews() {
     let hasCompleteSlot = false;
     let tablesHtml = '';
 
-    items.forEach((item, index) => {
+    items.forEach(function (item) {
         const roomSelect = item.querySelector('.room-select');
         const dateInput = item.querySelector('.date-input');
         const startSelect = item.querySelector('.start-time-select');
         const endSelect = item.querySelector('.end-time-select');
 
-        const roomCode = roomSelect.options[roomSelect.selectedIndex]?.dataset.code || roomSelect.options[roomSelect.selectedIndex]?.text || '';
+        const selectedOpt = roomSelect.options[roomSelect.selectedIndex];
+        let roomCode = '';
+        if (selectedOpt) {
+            roomCode = selectedOpt.dataset.code || selectedOpt.text || '';
+        }
         const dateVal = dateInput.value;
         const startTime = startSelect.value;
         const endTime = endSelect.value;
@@ -413,11 +402,11 @@ function updatePreviews() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', function () {
     const container = document.getElementById('slotsContainer');
     const btnAdd = document.getElementById('btnAddSlot');
 
-    btnAdd.addEventListener('click', () => {
+    btnAdd.addEventListener('click', function () {
         const firstSlot = container.querySelector('.slot-item');
         const clone = firstSlot.cloneNode(true);
 
@@ -437,17 +426,9 @@ document.addEventListener('DOMContentLoaded', () => {
         updateSlotTitles();
     });
 
-    container.addEventListener('click', (e) => {
-        if (e.target.classList.contains('btn-remove-slot')) {
-            const item = e.target.closest('.slot-item');
-            if (document.querySelectorAll('.slot-item').length > 1) {
-                item.remove();
-                updateSlotTitles();
-            }
-        }
-    });
+    window.bindBookingSlotRemoveHandler(container, 'Ruangan Pengganti #', updatePreviews);
 
-    container.addEventListener('change', (e) => {
+    container.addEventListener('change', function (e) {
         const item = e.target.closest('.slot-item');
         if (e.target.classList.contains('room-select') || e.target.classList.contains('date-input')) {
             loadAvailability(item);
@@ -458,7 +439,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    document.querySelectorAll('.slot-item').forEach(item => {
+    document.querySelectorAll('.slot-item').forEach(function (item) {
         if (item.querySelector('.room-select').value && item.querySelector('.date-input').value) {
             loadAvailability(item);
         }

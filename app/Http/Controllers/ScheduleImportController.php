@@ -41,9 +41,10 @@ class ScheduleImportController extends Controller
 
             $importedCount = $import->getImportedCount();
             $skippedInactive = $import->getSkippedInactiveCourses();
-            $inactiveNote = ! empty($skippedInactive)
-                ? ' Melewati mata kuliah nonaktif: ' . implode(', ', $skippedInactive) . '.'
-                : '';
+            $inactiveNote = '';
+            if (! empty($skippedInactive)) {
+                $inactiveNote = ' Melewati mata kuliah nonaktif: ' . implode(', ', $skippedInactive) . '.';
+            }
 
             $successMessage = "Jadwal berhasil diimport! Sebanyak {$importedCount} jadwal perkuliahan Lab GWM Lt. 8 telah dimasukkan dan sesi mingguan berhasil digenerate otomatis.{$inactiveNote}";
 

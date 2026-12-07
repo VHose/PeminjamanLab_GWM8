@@ -63,7 +63,11 @@
 
             @php
                 $isInternalUser = auth()->user()->isInternal();
-                $minDateObj = $isInternalUser ? now()->startOfDay() : now()->startOfDay()->addDays(2);
+                if ($isInternalUser) {
+                    $minDateObj = now()->startOfDay();
+                } else {
+                    $minDateObj = now()->startOfDay()->addDays(2);
+                }
                 $minDateStr = $minDateObj->toDateString();
                 $minDateLabel = $minDateObj->translatedFormat('l, d F Y');
             @endphp
@@ -103,7 +107,14 @@
                             <div class="border rounded p-3 mb-3 slot-item bg-light" data-index="{{ $idx }}">
                                 <div class="d-flex justify-content-between align-items-center mb-3">
                                     <h3 class="h6 fw-bold mb-0 text-primary slot-title">Ruangan #{{ $idx + 1 }}</h3>
-                                    <button type="button" class="btn btn-sm btn-outline-danger btn-remove-slot" style="{{ count($initialSlots) > 1 ? 'display: inline-block;' : 'display: none;' }}">Hapus</button>
+                                    @php
+                                        if (count($initialSlots) > 1) {
+                                            $removeBtnStyle = 'display: inline-block;';
+                                        } else {
+                                            $removeBtnStyle = 'display: none;';
+                                        }
+                                    @endphp
+                                    <button type="button" class="btn btn-sm btn-outline-danger btn-remove-slot" style="{{ $removeBtnStyle }}">Hapus</button>
                                 </div>
                                 <div class="row g-3">
                                     <div class="col-md-4">
@@ -183,9 +194,9 @@
 </div>
 
 @push('scripts')
+@include('partials.booking-slot-helpers')
 <script>
 let hasConflict = false;
-let slotCount = 1;
 const isInternalUser = @json($isInternalUser);
 const minDateStr = @json($minDateStr);
 const minDateLabel = @json($minDateLabel);
@@ -193,70 +204,22 @@ const todayStr = @json(now()->toDateString());
 const currentTimeStr = @json(now()->format('H:i'));
 
 function updateSlotTitles() {
-    const items = document.querySelectorAll('.slot-item');
-    items.forEach((item, index) => {
-        item.setAttribute('data-index', index);
-        item.querySelector('.slot-title').textContent = `Ruangan #${index + 1}`;
-        const removeBtn = item.querySelector('.btn-remove-slot');
-        if (items.length > 1) {
-            removeBtn.style.display = 'inline-block';
-        } else {
-            removeBtn.style.display = 'none';
-        }
-
-        item.querySelector('.room-select').name = `slots[${index}][room_id]`;
-        item.querySelector('.date-input').name = `slots[${index}][date]`;
-        item.querySelector('.start-time-select').name = `slots[${index}][start]`;
-        item.querySelector('.end-time-select').name = `slots[${index}][end]`;
-    });
-    updatePreviews();
+    window.syncBookingSlotRows('Ruangan #', updatePreviews);
 }
 
 async function loadAvailability(slotItem) {
     const roomSelect = slotItem.querySelector('.room-select');
     const dateInput = slotItem.querySelector('.date-input');
     const alertBox = slotItem.querySelector('.availability-alert');
-    const startSelect = slotItem.querySelector('.start-time-select');
-    const endSelect = slotItem.querySelector('.end-time-select');
 
     const roomId = roomSelect.value;
     const dateVal = dateInput.value;
 
-    if (!dateVal) {
-        startSelect.disabled = false;
-        endSelect.disabled = false;
-        alertBox.style.display = 'none';
+    const isDateValid = window.validateBookingSlotDate(slotItem, dateVal, isInternalUser, minDateStr, minDateLabel, false);
+    if (!isDateValid) {
         updatePreviews();
         return;
     }
-
-    // Cek Hari Minggu
-    const dateObj = new Date(dateVal + 'T00:00:00');
-    if (dateObj.getDay() === 0) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = '<i class="bi bi-x-circle-fill me-1"></i> Laboratorium tutup pada hari Minggu. Silakan pilih hari Senin - Sabtu.';
-        alertBox.style.display = 'block';
-        startSelect.disabled = true;
-        endSelect.disabled = true;
-        updatePreviews();
-        return;
-    }
-
-    // Cek batas minimal tanggal (H-2 kalender untuk Visitor; hari ini untuk Internal)
-    if (dateVal < minDateStr) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = isInternalUser
-            ? '<i class="bi bi-exclamation-triangle-fill me-1"></i> Tanggal peminjaman tidak boleh di masa lalu.'
-            : `<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal H-2. Paling cepat tanggal <strong>${minDateLabel}</strong>.`;
-        alertBox.style.display = 'block';
-        startSelect.disabled = true;
-        endSelect.disabled = true;
-        updatePreviews();
-        return;
-    }
-
-    startSelect.disabled = false;
-    endSelect.disabled = false;
 
     if (!roomId) {
         alertBox.style.display = 'none';
@@ -283,21 +246,25 @@ function updatePreviews() {
     const container = document.getElementById('previewTablesContainer');
     const items = document.querySelectorAll('.slot-item');
     const btnSubmit = document.getElementById('btnSubmit');
-    
+
     let hasCompleteSlot = false;
     let tablesHtml = '';
     let globalConflictFound = false;
 
     const collectedSlots = [];
 
-    items.forEach((item, index) => {
+    items.forEach(function (item, index) {
         const roomSelect = item.querySelector('.room-select');
         const dateInput = item.querySelector('.date-input');
         const startSelect = item.querySelector('.start-time-select');
         const endSelect = item.querySelector('.end-time-select');
 
         const roomId = roomSelect.value;
-        const roomCode = roomSelect.options[roomSelect.selectedIndex]?.dataset.code || roomSelect.options[roomSelect.selectedIndex]?.text || '';
+        const selectedOpt = roomSelect.options[roomSelect.selectedIndex];
+        let roomCode = '';
+        if (selectedOpt) {
+            roomCode = selectedOpt.dataset.code || selectedOpt.text || '';
+        }
         const dateVal = dateInput.value;
         const startTime = startSelect.value;
         const endTime = endSelect.value;
@@ -319,24 +286,23 @@ function updatePreviews() {
             let isPendingQueue = false;
             let pendingMsg = '';
 
-            // 0. Cek Batas Tanggal Minimal (H-2 kalender untuk Visitor; tidak boleh masa lalu / jam lewat untuk Internal)
             if (dateVal < minDateStr) {
                 isBentrok = true;
-                conflictMsg = isInternalUser
-                    ? 'Tanggal peminjaman tidak boleh di masa lalu.'
-                    : `Waktu peminjaman minimal H-2. Paling cepat adalah ${minDateLabel}.`;
+                if (isInternalUser) {
+                    conflictMsg = 'Tanggal peminjaman tidak boleh di masa lalu.';
+                } else {
+                    conflictMsg = 'Waktu peminjaman minimal H-2. Paling cepat adalah ' + minDateLabel + '.';
+                }
             } else if (isInternalUser && dateVal === todayStr && endTime <= currentTimeStr) {
                 isBentrok = true;
                 conflictMsg = 'Waktu selesai peminjaman pada hari ini sudah terlewat.';
             }
 
-            // 1. Validasi jam selesai harus lebih besar dari jam mulai
             if (!isBentrok && startTime >= endTime) {
                 isBentrok = true;
                 conflictMsg = 'Jam Selesai harus lebih besar dari Jam Mulai.';
             }
 
-            // 2. Cek Hari Minggu
             if (!isBentrok) {
                 const dateObj = new Date(dateVal + 'T00:00:00');
                 if (dateObj.getDay() === 0) {
@@ -345,32 +311,39 @@ function updatePreviews() {
                 }
             }
 
-            // 3. Cek bentrok dengan jadwal fix / booking approved (unavailable)
             if (!isBentrok) {
-                const overlaps = unavailable.filter(u => startTime < u.end && endTime > u.start);
+                const overlaps = unavailable.filter(function (u) {
+                    return startTime < u.end && endTime > u.start;
+                });
                 if (overlaps.length > 0) {
                     isBentrok = true;
-                    const details = overlaps.map(o => `${o.start}-${o.end}${o.notes ? ' (' + o.notes + ')' : ''}`).join(', ');
-                    conflictMsg = `Bentrok dengan jadwal yang sudah ada: ${details}.`;
+                    const details = overlaps.map(function (o) {
+                        let extraNote = '';
+                        if (o.notes) {
+                            extraNote = ' (' + o.notes + ')';
+                        }
+                        return o.start + '-' + o.end + extraNote;
+                    }).join(', ');
+                    conflictMsg = 'Bentrok dengan jadwal yang sudah ada: ' + details + '.';
                 }
             }
 
-            // 4. Cek bentrok antar slot di form ini sendiri
             if (!isBentrok) {
                 for (const prev of collectedSlots) {
                     if (prev.roomId === roomId && prev.dateVal === dateVal) {
                         if (startTime < prev.endTime && endTime > prev.startTime) {
                             isBentrok = true;
-                            conflictMsg = `Bentrok dengan pilihan Ruangan #${prev.index + 1} (${prev.startTime}-${prev.endTime}) pada formulir ini.`;
+                            conflictMsg = 'Bentrok dengan pilihan Ruangan #' + (prev.index + 1) + ' (' + prev.startTime + '-' + prev.endTime + ') pada formulir ini.';
                             break;
                         }
                     }
                 }
             }
 
-            // 5. Cek antrian pending
             if (!isBentrok) {
-                const pOverlaps = pending.filter(p => startTime < p.end && endTime > p.start);
+                const pOverlaps = pending.filter(function (p) {
+                    return startTime < p.end && endTime > p.start;
+                });
                 if (pOverlaps.length > 0) {
                     isPendingQueue = true;
                     pendingMsg = 'Bersinggungan dengan antrian pengajuan lain yang sedang menunggu persetujuan (akan masuk urutan berikutnya).';
@@ -381,26 +354,33 @@ function updatePreviews() {
                 globalConflictFound = true;
             }
 
-            collectedSlots.push({ index, roomId, dateVal, startTime, endTime });
+            collectedSlots.push({ index: index, roomId: roomId, dateVal: dateVal, startTime: startTime, endTime: endTime });
 
             let badgeHtml = '';
             let statusNote = '';
+            let cardBorderClass = '';
+            let cardHeaderClass = 'bg-primary text-white';
+            let conflictBadgeHtml = '';
+
             if (isBentrok) {
                 badgeHtml = '<span class="badge text-bg-danger fs-6">Jadwal Bentrok</span>';
-                statusNote = `<div class="text-danger small mt-1 fw-semibold"><i class="bi bi-x-circle me-1"></i>${conflictMsg}</div>`;
+                statusNote = '<div class="text-danger small mt-1 fw-semibold"><i class="bi bi-x-circle me-1"></i>' + conflictMsg + '</div>';
+                cardBorderClass = 'border-danger';
+                cardHeaderClass = 'bg-danger text-white';
+                conflictBadgeHtml = '<span class="badge bg-light text-danger fw-bold">JADWAL BENTROK</span>';
             } else if (isPendingQueue) {
                 badgeHtml = '<span class="badge text-bg-warning text-dark fs-6">Antrian Pengajuan</span>';
-                statusNote = `<div class="text-secondary small mt-1"><i class="bi bi-info-circle me-1"></i>${pendingMsg}</div>`;
+                statusNote = '<div class="text-secondary small mt-1"><i class="bi bi-info-circle me-1"></i>' + pendingMsg + '</div>';
             } else {
                 badgeHtml = '<span class="badge text-bg-success fs-6">Siap Diajukan</span>';
                 statusNote = '<div class="text-success small mt-1"><i class="bi bi-check-circle me-1"></i>Jadwal dan ruangan tersedia</div>';
             }
 
             tablesHtml += `
-                <div class="card mb-3 border ${isBentrok ? 'border-danger' : ''}">
-                    <div class="card-header ${isBentrok ? 'bg-danger text-white' : 'bg-primary text-white'} py-2 fw-semibold d-flex justify-content-between align-items-center">
+                <div class="card mb-3 border ${cardBorderClass}">
+                    <div class="card-header ${cardHeaderClass} py-2 fw-semibold d-flex justify-content-between align-items-center">
                         <span>Peminjaman Ruangan #${index + 1}: ${roomCode} (${startTime} - ${endTime})</span>
-                        ${isBentrok ? '<span class="badge bg-light text-danger fw-bold">JADWAL BENTROK</span>' : ''}
+                        ${conflictBadgeHtml}
                     </div>
                     <div class="card-body p-0">
                         <table class="table table-bordered table-sm mb-0">
@@ -447,7 +427,7 @@ function updatePreviews() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', function () {
     const bookingForm = document.getElementById('bookingForm');
     const attachmentsInput = document.getElementById('attachments');
     const previewBox = document.getElementById('fileListPreview');
@@ -461,11 +441,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const f = this.files[0];
             const sizeMb = (f.size / (1024 * 1024)).toFixed(2);
             if (f.size > 2 * 1024 * 1024) {
-                previewBox.innerHTML = `<div class="alert alert-danger py-2 px-3 mb-0 small">Ukuran berkas <strong>${f.name}</strong> (${sizeMb} MB) melebihi batas maksimal <strong>2 MB</strong>.</div>`;
+                previewBox.innerHTML = '<div class="alert alert-danger py-2 px-3 mb-0 small">Ukuran berkas <strong>' + f.name + '</strong> (' + sizeMb + ' MB) melebihi batas maksimal <strong>2 MB</strong>.</div>';
                 this.value = '';
                 return;
             }
-            previewBox.innerHTML = `<div class="alert alert-secondary py-2 px-3 mb-0 small"><strong>Berkas dipilih:</strong> ${f.name} <span class="text-muted">(${sizeMb} MB)</span></div>`;
+            previewBox.innerHTML = '<div class="alert alert-secondary py-2 px-3 mb-0 small"><strong>Berkas dipilih:</strong> ' + f.name + ' <span class="text-muted">(' + sizeMb + ' MB)</span></div>';
         });
     }
 
@@ -474,7 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {}
 
     if (bookingForm) {
-        bookingForm.addEventListener('submit', (e) => {
+        bookingForm.addEventListener('submit', function (e) {
             if (hasConflict) {
                 e.preventDefault();
                 if (typeof window.showAppToast === 'function') {
@@ -488,7 +468,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const container = document.getElementById('slotsContainer');
     const btnAdd = document.getElementById('btnAddSlot');
 
-    btnAdd.addEventListener('click', () => {
+    btnAdd.addEventListener('click', function () {
         const firstSlot = container.querySelector('.slot-item');
         const clone = firstSlot.cloneNode(true);
 
@@ -497,10 +477,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const sSel = clone.querySelector('.start-time-select');
         const eSel = clone.querySelector('.end-time-select');
 
-        [rSel, sSel, eSel].forEach(sel => {
+        [rSel, sSel, eSel].forEach(function (sel) {
             if (!sel) return;
             sel.disabled = false;
-            sel.querySelectorAll('option[selected]').forEach(opt => opt.removeAttribute('selected'));
+            sel.querySelectorAll('option[selected]').forEach(function (opt) { opt.removeAttribute('selected'); });
             sel.value = '';
             sel.removeAttribute('data-preselect');
         });
@@ -516,19 +496,10 @@ document.addEventListener('DOMContentLoaded', () => {
         delete clone.dataset.pending;
 
         container.appendChild(clone);
-        slotCount++;
         updateSlotTitles();
     });
 
-    container.addEventListener('click', (e) => {
-        if (e.target.classList.contains('btn-remove-slot')) {
-            const item = e.target.closest('.slot-item');
-            if (document.querySelectorAll('.slot-item').length > 1) {
-                item.remove();
-                updateSlotTitles();
-            }
-        }
-    });
+    window.bindBookingSlotRemoveHandler(container, 'Ruangan #', updatePreviews);
 
     container.addEventListener('change', (e) => {
         const item = e.target.closest('.slot-item');

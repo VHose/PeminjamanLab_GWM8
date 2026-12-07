@@ -24,18 +24,19 @@ class AutoRejectPendingBookings extends Command
             ->get()
             ->filter(function (Booking $booking) {
                 $earliestDetail = $booking->details
-                    ->sortBy(fn ($d) => $d->start_datetime)
+                    ->sortBy(function ($d) {
+                        return $d->start_datetime;
+                    })
                     ->first();
 
                 if (! $earliestDetail) {
                     return false;
                 }
 
-                if ($booking->user?->isInternal()) {
+                if ($booking->user && $booking->user->isInternal()) {
                     return now()->gte($earliestDetail->start_datetime);
                 }
 
-                // Batas H-2 kalender untuk visitor: bila tanggal mulai < hari ini + 2 hari
                 return $earliestDetail->booking_date->copy()->startOfDay()->lt(now()->startOfDay()->addDays(2));
             })
             ->each(function (Booking $booking) use ($reason): void {

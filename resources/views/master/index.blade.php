@@ -21,7 +21,7 @@
     @endphp
     @foreach ($tabMeta as $tabKey => $meta)
         <li class="nav-item" role="presentation">
-            <button class="nav-link fw-semibold {{ $activeTab === $tabKey ? 'active' : '' }}"
+            <button class="nav-link fw-semibold @if($activeTab === $tabKey) active @endif"
                     id="tab-{{ $tabKey }}"
                     data-bs-toggle="tab"
                     data-bs-target="#pane-{{ $tabKey }}"
@@ -32,7 +32,7 @@
                     type="button"
                     role="tab"
                     aria-controls="pane-{{ $tabKey }}"
-                    aria-selected="{{ $activeTab === $tabKey ? 'true' : 'false' }}">
+                    aria-selected="@if($activeTab === $tabKey) true @else false @endif">
                 {{ $meta['label'] }}
                 <span class="badge bg-light text-secondary border ms-1">{{ $meta['count'] }}</span>
             </button>
@@ -41,8 +41,21 @@
 </ul>
 
 <div class="tab-content" id="masterTabsContent">
-    {{-- Tab Ruangan Lab --}}
-    <div class="tab-pane fade {{ $activeTab === 'rooms' ? 'show active' : '' }}" id="pane-rooms" role="tabpanel" aria-labelledby="tab-rooms">
+    @php
+        $roomsPaneClass = 'tab-pane fade';
+        if ($activeTab === 'rooms') {
+            $roomsPaneClass .= ' show active';
+        }
+        $coursesPaneClass = 'tab-pane fade';
+        if ($activeTab === 'courses') {
+            $coursesPaneClass .= ' show active';
+        }
+        $prodiPaneClass = 'tab-pane fade';
+        if ($activeTab === 'study-programs') {
+            $prodiPaneClass .= ' show active';
+        }
+    @endphp
+    <div class="{{ $roomsPaneClass }}" id="pane-rooms" role="tabpanel" aria-labelledby="tab-rooms">
         <div class="card shadow-sm">
             <div class="card-body">
                 <div class="table-responsive">
@@ -63,9 +76,11 @@
                                     <td>{{ $room->name }}</td>
                                     <td data-order="{{ (int) $room->capacity }}">{{ (int) $room->capacity }} orang</td>
                                     <td>
-                                        <span class="badge {{ $room->is_active ? 'bg-success' : 'bg-secondary' }}">
-                                            {{ $room->is_active ? 'Aktif' : 'Nonaktif' }}
-                                        </span>
+                                        @if($room->is_active)
+                                            <span class="badge bg-success">Aktif</span>
+                                        @else
+                                            <span class="badge bg-secondary">Nonaktif</span>
+                                        @endif
                                     </td>
                                     <td class="text-end">
                                         @include('master._actions', [
@@ -84,8 +99,7 @@
         </div>
     </div>
 
-    {{-- Tab Mata Kuliah --}}
-    <div class="tab-pane fade {{ $activeTab === 'courses' ? 'show active' : '' }}" id="pane-courses" role="tabpanel" aria-labelledby="tab-courses">
+    <div class="{{ $coursesPaneClass }}" id="pane-courses" role="tabpanel" aria-labelledby="tab-courses">
         <div class="card shadow-sm mb-3">
             <div class="card-body py-3">
                 <div class="row g-2 align-items-end">
@@ -94,7 +108,7 @@
                         <select id="courseProdiFilter" class="form-select form-select-sm">
                             <option value="">Semua Program Studi</option>
                             @foreach ($activeStudyPrograms as $sp)
-                                <option value="{{ $sp->id }}" {{ $prodiFilter === $sp->id ? 'selected' : '' }}>
+                                <option value="{{ $sp->id }}" @if($prodiFilter === $sp->id) selected @endif>
                                     {{ $sp->id }} - {{ $sp->name }}
                                 </option>
                             @endforeach
@@ -132,15 +146,24 @@
                         </thead>
                         <tbody>
                             @foreach ($courses as $course)
+                                @php
+                                    if ($course->is_active) {
+                                        $courseStatusText = 'Aktif';
+                                    } else {
+                                        $courseStatusText = 'Nonaktif';
+                                    }
+                                @endphp
                                 <tr data-prodi="{{ $course->study_program_id }}"
-                                    data-status="{{ $course->is_active ? 'Aktif' : 'Nonaktif' }}">
+                                    data-status="{{ $courseStatusText }}">
                                     <td><span class="fw-semibold">{{ $course->id }}</span></td>
                                     <td>{{ $course->name }}</td>
                                     <td>{{ $course->studyProgram?->name ?? $course->study_program_id }}</td>
                                     <td>
-                                        <span class="badge {{ $course->is_active ? 'bg-success' : 'bg-secondary' }}">
-                                            {{ $course->is_active ? 'Aktif' : 'Nonaktif' }}
-                                        </span>
+                                        @if($course->is_active)
+                                            <span class="badge bg-success">Aktif</span>
+                                        @else
+                                            <span class="badge bg-secondary">Nonaktif</span>
+                                        @endif
                                     </td>
                                     <td class="text-end">
                                         @include('master._actions', [
@@ -159,8 +182,7 @@
         </div>
     </div>
 
-    {{-- Tab Program Studi --}}
-    <div class="tab-pane fade {{ $activeTab === 'study-programs' ? 'show active' : '' }}" id="pane-study-programs" role="tabpanel" aria-labelledby="tab-study-programs">
+    <div class="{{ $prodiPaneClass }}" id="pane-study-programs" role="tabpanel" aria-labelledby="tab-study-programs">
         <div class="card shadow-sm">
             <div class="card-body">
                 <div class="table-responsive">
@@ -179,9 +201,11 @@
                                     <td><span class="fw-semibold">{{ $studyProgram->id }}</span></td>
                                     <td>{{ $studyProgram->name }}</td>
                                     <td>
-                                        <span class="badge {{ $studyProgram->is_active ? 'bg-success' : 'bg-secondary' }}">
-                                            {{ $studyProgram->is_active ? 'Aktif' : 'Nonaktif' }}
-                                        </span>
+                                        @if($studyProgram->is_active)
+                                            <span class="badge bg-success">Aktif</span>
+                                        @else
+                                            <span class="badge bg-secondary">Nonaktif</span>
+                                        @endif
                                     </td>
                                     <td class="text-end">
                                         @include('master._actions', [
@@ -205,23 +229,15 @@
 @push('scripts')
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    if (!window.jQuery || !$.fn.DataTable) {
-        return;
-    }
-
-    var roomsTable = $('#masterRoomsTable').DataTable({
+    var roomsTable = window.initAppDataTable('#masterRoomsTable', {
         order: [[0, 'asc']],
         columnDefs: [{ orderable: false, targets: [3, 4] }]
     });
 
-    $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
-        if (settings.nTable.id !== 'masterCoursesTable') {
-            return true;
-        }
-        var rowNode = settings.aoData[dataIndex].nTr;
-        if (!rowNode) {
-            return true;
-        }
+    var coursesTable = window.initAppDataTable('#masterCoursesTable', {
+        order: [[0, 'asc']],
+        columnDefs: [{ orderable: false, targets: [3, 4] }]
+    }, function (rowNode) {
         var prodiVal = $('#courseProdiFilter').val() || '';
         var statusVal = $('#courseStatusFilter').val() || '';
         var rowProdi = rowNode.getAttribute('data-prodi') || '';
@@ -236,15 +252,14 @@ document.addEventListener('DOMContentLoaded', function () {
         return true;
     });
 
-    var coursesTable = $('#masterCoursesTable').DataTable({
-        order: [[0, 'asc']],
-        columnDefs: [{ orderable: false, targets: [3, 4] }]
-    });
-
-    var studyProgramsTable = $('#masterStudyProgramsTable').DataTable({
+    var studyProgramsTable = window.initAppDataTable('#masterStudyProgramsTable', {
         order: [[0, 'asc']],
         columnDefs: [{ orderable: false, targets: [2, 3] }]
     });
+
+    if (!coursesTable) {
+        return;
+    }
 
     $('#courseProdiFilter, #courseStatusFilter').on('change', function () {
         coursesTable.draw();
@@ -272,9 +287,9 @@ document.addEventListener('DOMContentLoaded', function () {
             if (tabUrl && window.history && window.history.replaceState) {
                 window.history.replaceState(null, '', tabUrl);
             }
-            roomsTable.columns.adjust();
-            coursesTable.columns.adjust();
-            studyProgramsTable.columns.adjust();
+            if (roomsTable) roomsTable.columns.adjust();
+            if (coursesTable) coursesTable.columns.adjust();
+            if (studyProgramsTable) studyProgramsTable.columns.adjust();
         });
     });
 });

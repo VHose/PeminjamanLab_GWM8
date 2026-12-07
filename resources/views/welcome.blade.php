@@ -4,12 +4,22 @@
 <div class="row align-items-center mb-4">
     <div class="col-md-8">
         <h1 class="h3 fw-bold mb-1">Jadwal Penggunaan Ruangan Lab GWM Lantai 8</h1>
+        @php
+            $holidayBadgeClass = 'badge bg-danger ms-1';
+            if (!($selectedDayInfo && $selectedDayInfo['is_holiday'])) {
+                $holidayBadgeClass .= ' d-none';
+            }
+            $periodWrapperClass = '';
+            if (!$period) {
+                $periodWrapperClass = 'd-none';
+            }
+        @endphp
         <p class="text-secondary mb-0">
             Tanggal: <span class="fw-semibold text-dark" id="headerScheduleDate">{{ $date->translatedFormat('l, d F Y') }}</span>
-            <span class="badge bg-danger ms-1 {{ ($selectedDayInfo && $selectedDayInfo['is_holiday']) ? '' : 'd-none' }}" id="headerHolidayBadge">
+            <span class="{{ $holidayBadgeClass }}" id="headerHolidayBadge">
                 Libur: {{ $selectedDayInfo['holiday_note'] ?? 'Hari Libur' }}
             </span>
-            <span id="headerPeriodWrapper" class="{{ $period ? '' : 'd-none' }}">
+            <span id="headerPeriodWrapper" class="{{ $periodWrapperClass }}">
                 | Periode: <span id="headerPeriodName">{{ $period?->name }}</span>
             </span>
         </p>
@@ -29,24 +39,9 @@
     </div>
 </div>
 
-@auth
-    @if(!auth()->user()->isInternal())
-        @if(!auth()->user()->hasVerifiedEmail())
-            <div class="alert alert-warning d-flex align-items-center justify-content-between mb-4 shadow-sm" role="alert">
-                <div><strong>Email Belum Terverifikasi:</strong> Silakan verifikasi alamat email Anda agar dapat mengajukan peminjaman laboratorium.</div>
-                <a href="{{ route('verification.notice') }}" class="btn btn-sm btn-warning text-dark fw-semibold text-nowrap ms-3">Verifikasi Sekarang</a>
-            </div>
-        @elseif(auth()->user()->status === 'pending' || !auth()->user()->is_active)
-            <div class="alert alert-secondary d-flex align-items-center mb-4 shadow-sm" role="alert">
-                <div><strong>Pendaftaran Menunggu Persetujuan:</strong> Akun Anda telah terverifikasi email dan sedang menunggu persetujuan Kepala Lab / Staf Lab.</div>
-            </div>
-        @elseif(auth()->user()->status === 'rejected')
-            <div class="alert alert-danger d-flex align-items-center mb-4 shadow-sm" role="alert">
-                <div><strong>Akun Tidak Disetujui:</strong> Pendaftaran akun visitor Anda tidak disetujui oleh pengelola laboratorium.</div>
-            </div>
-        @endif
-    @endif
+@include('partials.visitor-status-alert', ['compact' => true])
 
+@auth
     @if($pendingVisitorCount > 0)
         <div class="alert alert-warning d-flex justify-content-between align-items-center mb-4 shadow-sm">
             <div><strong>Pemberitahuan Pendaftar Baru:</strong> Terdapat <strong>{{ $pendingVisitorCount }} akun visitor baru</strong> yang menunggu persetujuan Anda.</div>
@@ -74,7 +69,7 @@
                 <select name="period_id" id="schedulePeriodFilter" class="form-select">
                     @foreach($allPeriods as $p)
                         <option value="{{ $p->id }}" @selected($period && $period->id == $p->id)>
-                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
                 </select>
@@ -163,10 +158,20 @@
             <tbody id="scheduleGridTbody">
                 @php
                     $csrfField = csrf_field();
+                    if ($isInternal) {
+                        $unbookableSlotTitle = 'Tidak dapat dipinjam (waktu telah lewat)';
+                    } else {
+                        $unbookableSlotTitle = 'Tidak dapat dipinjam (minimal pengajuan H-2)';
+                    }
                     $renderSessionControls = function (array $sess, string $wrapperCls) use ($csrfField): string {
                         if (empty($sess['can_manage'])) return '';
-                        $checked = !empty($sess['is_active']) ? 'checked' : '';
-                        $tip = !empty($sess['is_active']) ? 'Klik untuk meliburkan' : 'Klik untuk mengaktifkan kembali';
+                        if (!empty($sess['is_active'])) {
+                            $checked = 'checked';
+                            $tip = 'Klik untuk meliburkan';
+                        } else {
+                            $checked = '';
+                            $tip = 'Klik untuk mengaktifkan kembali';
+                        }
                         $sId = (int) $sess['schedule_id'];
                         $wNo = (int) $sess['week_no'];
                         $url = e($sess['toggle_url']);
@@ -226,7 +231,13 @@
                                         @if($s['class_code']) <span class="badge text-bg-light border text-muted">{{ $s['class_code'] }}</span> @endif
                                     </div>
                                     @if($s['lecturer_name']) <div class="small text-muted mt-1" style="font-size: 0.70rem;">{{ $s['lecturer_name'] }}</div> @endif
-                                    <div class="small text-danger fw-semibold mt-1" style="font-size: 0.70rem;">{{ $s['note'] ?: 'Kuliah diliburkan.' }}</div>
+                                    <div class="small text-danger fw-semibold mt-1" style="font-size: 0.70rem;">
+                                        @if(!empty($s['note']))
+                                            {{ $s['note'] }}
+                                        @else
+                                            Kuliah diliburkan.
+                                        @endif
+                                    </div>
                                     {!! $renderSessionControls($s, 'mt-2 pt-1 border-top border-secondary border-opacity-25') !!}
                                 </td>
                             @elseif($cell['bookable'])
@@ -237,7 +248,7 @@
                                     data-slot-idx="{{ $row['slot_idx'] }}"
                                     title="Klik atau geser untuk memblok waktu peminjaman di {{ $cell['room_label'] }}"></td>
                             @else
-                                <td class="col-room unbookable-slot p-0" data-bookable="0" title="{{ $isInternal ? 'Tidak dapat dipinjam (waktu telah lewat)' : 'Tidak dapat dipinjam (minimal pengajuan H-2)' }}"></td>
+                                <td class="col-room unbookable-slot p-0" data-bookable="0" title="{{ $unbookableSlotTitle }}"></td>
                             @endif
                         @endforeach
                     </tr>
@@ -247,7 +258,6 @@
     </div>
 </div>
 
-{{-- Floating Pop-up Konfirmasi Blok Peminjaman --}}
 <div id="bookingDragPopup" class="booking-selection-popup shadow-lg border">
     <div class="d-flex justify-content-between align-items-center px-3 py-2 bg-primary text-white rounded-top">
         <div class="d-flex align-items-center gap-2">
@@ -368,27 +378,133 @@
 
 @push('styles')
 <style>
-.schedule-table-card { border-radius: 0.75rem; overflow: hidden; }
-.schedule-scroll-container { overflow-x: auto; border-radius: 0.5rem; border: 1px solid #dee2e6; background: #fff; }
-.schedule-grid-table { table-layout: fixed !important; width: max-content !important; min-width: 100% !important; margin-bottom: 0 !important; border-collapse: separate !important; border-spacing: 0 !important; }
-.schedule-grid-table tr { height: 38px !important; }
-.schedule-grid-table th, .schedule-grid-table td { border-right: 1px solid #dee2e6 !important; border-bottom: 1px solid #dee2e6 !important; }
-.schedule-grid-table thead th { text-align: center !important; font-size: 0.78rem !important; vertical-align: middle !important; }
-.schedule-grid-table th.col-jam, .schedule-grid-table td.col-jam { width: 125px !important; min-width: 125px !important; max-width: 125px !important; height: 38px !important; position: sticky !important; left: 0 !important; z-index: 10 !important; background-color: #f8f9fa !important; border-right: 2px solid #ced4da !important; padding: 4px 8px !important; vertical-align: middle !important; }
-.schedule-grid-table thead th.col-jam { z-index: 12 !important; }
-.schedule-grid-table th.col-room, .schedule-grid-table td.col-room { width: 145px !important; min-width: 145px !important; max-width: 145px !important; vertical-align: middle !important; word-break: break-word !important; }
-.schedule-grid-table td.empty-slot { cursor: pointer; background-color: #fff; user-select: none; transition: background-color 0.1s ease-in-out; }
-.schedule-grid-table td.empty-slot:hover { background-color: #e9f2ff !important; }
-.schedule-grid-table td.empty-slot.selected-drag-slot { background-color: #cfe2ff !important; outline: 2px dashed #0d6efd !important; outline-offset: -2px; }
-.schedule-grid-table td.empty-slot.locked-drag-slot { background-color: #dbeafe !important; outline: 2px solid #2563eb !important; outline-offset: -2px; cursor: not-allowed !important; }
-.schedule-grid-table td.unbookable-slot { background-color: #f8f9fa !important; cursor: not-allowed !important; user-select: none; }
-.schedule-grid-table .form-switch { min-height: auto; padding-left: 0 !important; display: flex !important; justify-content: center !important; align-items: center !important; }
-.schedule-grid-table .form-switch .form-check-input { float: none !important; margin: 0 !important; cursor: pointer !important; width: 2.3em !important; height: 1.15em !important; }
-.booking-selection-popup { position: fixed; top: 75px; left: 20px; z-index: 1060; width: 356px; max-width: calc(100vw - 32px); border-radius: 0.75rem; background: #fff; border: 2px solid #0d6efd !important; transform: translateY(-15px); opacity: 0; pointer-events: none; transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1); box-shadow: 0 12px 36px rgba(13, 110, 253, 0.2), 0 4px 12px rgba(0, 0, 0, 0.08); }
-.booking-selection-popup.show { transform: translateY(0); opacity: 1; pointer-events: auto; }
-.schedule-scroll-container::-webkit-scrollbar { height: 8px; }
-.schedule-scroll-container::-webkit-scrollbar-track { background: #f1f3f5; border-radius: 4px; }
-.schedule-scroll-container::-webkit-scrollbar-thumb { background: #ced4da; border-radius: 4px; }
+.schedule-table-card {
+    border-radius: 0.75rem;
+    overflow: hidden;
+}
+.schedule-scroll-container {
+    overflow-x: auto;
+    border-radius: 0.5rem;
+    border: 1px solid #dee2e6;
+    background: #fff;
+}
+.schedule-grid-table {
+    table-layout: fixed !important;
+    width: max-content !important;
+    min-width: 100% !important;
+    margin-bottom: 0 !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+}
+.schedule-grid-table tr {
+    height: 38px !important;
+}
+.schedule-grid-table th,
+.schedule-grid-table td {
+    border-right: 1px solid #dee2e6 !important;
+    border-bottom: 1px solid #dee2e6 !important;
+}
+.schedule-grid-table thead th {
+    text-align: center !important;
+    font-size: 0.78rem !important;
+    vertical-align: middle !important;
+}
+.schedule-grid-table th.col-jam,
+.schedule-grid-table td.col-jam {
+    width: 125px !important;
+    min-width: 125px !important;
+    max-width: 125px !important;
+    height: 38px !important;
+    position: sticky !important;
+    left: 0 !important;
+    z-index: 10 !important;
+    background-color: #f8f9fa !important;
+    border-right: 2px solid #ced4da !important;
+    padding: 4px 8px !important;
+    vertical-align: middle !important;
+}
+.schedule-grid-table thead th.col-jam {
+    z-index: 12 !important;
+}
+.schedule-grid-table th.col-room,
+.schedule-grid-table td.col-room {
+    width: 145px !important;
+    min-width: 145px !important;
+    max-width: 145px !important;
+    vertical-align: middle !important;
+    word-break: break-word !important;
+}
+.schedule-grid-table td.empty-slot {
+    cursor: pointer;
+    background-color: #fff;
+    user-select: none;
+    transition: background-color 0.1s ease-in-out;
+}
+.schedule-grid-table td.empty-slot:hover {
+    background-color: #e9f2ff !important;
+}
+.schedule-grid-table td.empty-slot.selected-drag-slot {
+    background-color: #cfe2ff !important;
+    outline: 2px dashed #0d6efd !important;
+    outline-offset: -2px;
+}
+.schedule-grid-table td.empty-slot.locked-drag-slot {
+    background-color: #dbeafe !important;
+    outline: 2px solid #2563eb !important;
+    outline-offset: -2px;
+    cursor: not-allowed !important;
+}
+.schedule-grid-table td.unbookable-slot {
+    background-color: #f8f9fa !important;
+    cursor: not-allowed !important;
+    user-select: none;
+}
+.schedule-grid-table .form-switch {
+    min-height: auto;
+    padding-left: 0 !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+}
+.schedule-grid-table .form-switch .form-check-input {
+    float: none !important;
+    margin: 0 !important;
+    cursor: pointer !important;
+    width: 2.3em !important;
+    height: 1.15em !important;
+}
+.booking-selection-popup {
+    position: fixed;
+    top: 75px;
+    left: 20px;
+    z-index: 1060;
+    width: 356px;
+    max-width: calc(100vw - 32px);
+    border-radius: 0.75rem;
+    background: #fff;
+    border: 2px solid #0d6efd !important;
+    transform: translateY(-15px);
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 12px 36px rgba(13, 110, 253, 0.2), 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+.booking-selection-popup.show {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+.schedule-scroll-container::-webkit-scrollbar {
+    height: 8px;
+}
+.schedule-scroll-container::-webkit-scrollbar-track {
+    background: #f1f3f5;
+    border-radius: 4px;
+}
+.schedule-scroll-container::-webkit-scrollbar-thumb {
+    background: #ced4da;
+    border-radius: 4px;
+}
 </style>
 @endpush
 
@@ -456,7 +572,7 @@ $(document).ready(function () {
     } catch (e) {}
 
     function escapeHtml(str) {
-        return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        return window.escapeHtml(str ?? '');
     }
 
     function formatIndonesianDate(dateStr, padDay = false) {
@@ -467,15 +583,16 @@ $(document).ready(function () {
         if (p.length !== 3) return '';
         const d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
         if (isNaN(d.getTime())) return '';
-        return `${days[d.getDay()]}, ${padDay ? String(d.getDate()).padStart(2, '0') : d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+
+        let dayNumber = d.getDate();
+        if (padDay) {
+            dayNumber = String(dayNumber).padStart(2, '0');
+        }
+        return `${days[d.getDay()]}, ${dayNumber} ${months[d.getMonth()]} ${d.getFullYear()}`;
     }
 
     function initScheduleDataTable() {
-        if (typeof $.fn.DataTable === 'undefined') return;
-        if ($.fn.DataTable.isDataTable('#scheduleGridTable')) {
-            $('#scheduleGridTable').DataTable().destroy();
-        }
-        $('#scheduleGridTable').DataTable({
+        window.initAppDataTable('#scheduleGridTable', {
             paging: false,
             ordering: false,
             info: false,
@@ -487,8 +604,12 @@ $(document).ready(function () {
 
     function renderManageControls(sess, wrapperClass) {
         if (!sess.can_manage) return '';
-        const checkedAttr = sess.is_active ? 'checked' : '';
-        const tip = sess.is_active ? 'Klik untuk meliburkan' : 'Klik untuk mengaktifkan kembali';
+        let checkedAttr = '';
+        let tip = 'Klik untuk mengaktifkan kembali';
+        if (sess.is_active) {
+            checkedAttr = 'checked';
+            tip = 'Klik untuk meliburkan';
+        }
         return `<div class="${wrapperClass} d-flex justify-content-center align-items-center gap-2">
             <form method="POST" action="${escapeHtml(sess.toggle_url)}" class="d-inline-block m-0 session-toggle-form" data-schedule-id="${sess.schedule_id}" data-week-no="${sess.week_no}">
                 <input type="hidden" name="_token" value="${escapeHtml(csrfToken)}">
@@ -511,7 +632,7 @@ $(document).ready(function () {
 
     function syncLockedGridVisuals() {
         $('.empty-slot.locked-drag-slot').removeClass('locked-drag-slot');
-        lockedSelections.forEach(sel => {
+        lockedSelections.forEach(function (sel) {
             for (let i = sel.minIdx; i <= sel.maxIdx; i++) {
                 $(`.empty-slot[data-room-id="${sel.roomId}"][data-date="${sel.date}"][data-slot-idx="${i}"]`).addClass('locked-drag-slot');
             }
@@ -519,14 +640,17 @@ $(document).ready(function () {
     }
 
     function buildConfirmUrl() {
-        const all = [...lockedSelections, ...(currentSelection ? [currentSelection] : [])];
+        const all = [...lockedSelections];
+        if (currentSelection) {
+            all.push(currentSelection);
+        }
         if (!all.length) return '#';
         if (all.length === 1) {
             const s = all[0];
             return `${bookingCreateBaseUrl}?room_id=${encodeURIComponent(s.roomId)}&date=${encodeURIComponent(s.date)}&start=${encodeURIComponent(s.start)}&end=${encodeURIComponent(s.end)}`;
         }
         const params = new URLSearchParams();
-        all.forEach((s, idx) => {
+        all.forEach(function (s, idx) {
             params.append(`slots[${idx}][room_id]`, s.roomId);
             params.append(`slots[${idx}][date]`, s.date);
             params.append(`slots[${idx}][start]`, s.start);
@@ -537,7 +661,10 @@ $(document).ready(function () {
 
     function renderPopupState() {
         syncLockedGridVisuals();
-        const totalCount = lockedSelections.length + (currentSelection ? 1 : 0);
+        let totalCount = lockedSelections.length;
+        if (currentSelection) {
+            totalCount += 1;
+        }
         if (!totalCount) {
             $('#bookingDragPopup').removeClass('show');
             return;
@@ -545,7 +672,8 @@ $(document).ready(function () {
         $('#popupTotalBadge').text(`${totalCount} Ruangan`).toggleClass('d-none', totalCount <= 1);
         if (lockedSelections.length > 0) {
             $('#popupFrozenContainer').removeClass('d-none');
-            $('#popupFrozenList').html(lockedSelections.map((item, idx) => `
+            $('#popupFrozenList').html(lockedSelections.map(function (item, idx) {
+                return `
                 <div class="d-flex justify-content-between align-items-center px-2 py-1 rounded border bg-primary bg-opacity-10" style="font-size: 0.74rem;">
                     <div class="text-truncate me-2">
                         <span class="fw-bold text-primary">${escapeHtml(item.roomLabel)}</span>
@@ -553,7 +681,8 @@ $(document).ready(function () {
                         <div class="text-secondary" style="font-size: 0.66rem;">${escapeHtml(item.dateFormatted)}</div>
                     </div>
                     <button type="button" class="btn btn-sm p-0 px-1 text-danger border-0 fw-bold btn-remove-frozen" data-idx="${idx}" title="Hapus ruangan ini">&times;</button>
-                </div>`).join(''));
+                </div>`;
+            }).join(''));
         } else {
             $('#popupFrozenContainer').addClass('d-none');
             $('#popupFrozenList').empty();
@@ -593,7 +722,7 @@ $(document).ready(function () {
             targetCells.push(cell);
         }
         $('.empty-slot.selected-drag-slot').removeClass('selected-drag-slot');
-        targetCells.forEach(c => c.classList.add('selected-drag-slot'));
+        targetCells.forEach(function (c) { c.classList.add('selected-drag-slot'); });
 
         const slots = scheduleData.time_slots || [];
         const startTime = slots[min]?.start || '';
@@ -602,6 +731,13 @@ $(document).ready(function () {
         const h = Math.floor(totalMinutes / 60);
         const m = totalMinutes % 60;
         const rm = roomMap[dragRoomId] || { id: dragRoomId, name: dragRoomId, label: dragRoomId };
+
+        let durationText = `${m} Menit`;
+        if (m === 0) {
+            durationText = `${h} Jam`;
+        } else if (h > 0) {
+            durationText = `${h} Jam ${m} Mnt`;
+        }
 
         currentSelection = {
             roomId: dragRoomId,
@@ -612,7 +748,7 @@ $(document).ready(function () {
             end: endTime,
             minIdx: min,
             maxIdx: max,
-            durationText: m === 0 ? `${h} Jam` : (h > 0 ? `${h} Jam ${m} Mnt` : `${m} Menit`),
+            durationText: durationText,
         };
         renderPopupState();
     }
@@ -629,19 +765,32 @@ $(document).ready(function () {
 
     function renderScheduleFrontend(updateHistory = true, isSearchOnly = false) {
         const selPeriodId = String($('#schedulePeriodFilter').val() || '');
-        const periodObj = scheduleData.periods.find(p => String(p.id) === selPeriodId) || scheduleData.periods[0] || null;
-        const calendar = periodObj ? (periodObj.calendar || []) : [];
+        const periodObj = scheduleData.periods.find(function (p) { return String(p.id) === selPeriodId; }) || scheduleData.periods[0] || null;
+        let calendar = [];
+        if (periodObj && periodObj.calendar) {
+            calendar = periodObj.calendar;
+        }
 
         let selWeekIdx = Number($('#scheduleWeekFilter').val() || 1);
-        const selectedWeek = calendar.find(w => Number(w.week_index) === selWeekIdx) || calendar[0] || null;
+        const selectedWeek = calendar.find(function (w) { return Number(w.week_index) === selWeekIdx; }) || calendar[0] || null;
         if (selectedWeek) selWeekIdx = Number(selectedWeek.week_index);
 
         const selDay = Math.max(1, Math.min(6, Number($('#scheduleDayFilter').val() || 1)));
         const selRoomId = String($('#scheduleRoomFilter').val() || '');
         const searchQuery = currentSearchQuery.trim().toLowerCase();
 
-        const dayInfo = selectedWeek ? (selDay === 6 ? selectedWeek.saturday : (selectedWeek.days[selDay - 1] || null)) : null;
-        const targetDateStr = dayInfo ? dayInfo.date : '';
+        let dayInfo = null;
+        if (selectedWeek) {
+            if (selDay === 6) {
+                dayInfo = selectedWeek.saturday;
+            } else {
+                dayInfo = selectedWeek.days[selDay - 1] || null;
+            }
+        }
+        let targetDateStr = '';
+        if (dayInfo) {
+            targetDateStr = dayInfo.date;
+        }
 
         if (periodObj) {
             $('#overrideSessionDate').attr({ min: periodObj.start_date, max: periodObj.end_date });
@@ -664,25 +813,39 @@ $(document).ready(function () {
             clearActiveDragOnly();
         }
 
-        const visibleRooms = selRoomId ? scheduleData.rooms.filter(r => r.id === selRoomId) : scheduleData.rooms;
-        const daySessions = (periodObj && targetDateStr)
-            ? scheduleData.sessions.filter(s => Number(s.period_id) === Number(periodObj.id) && s.date === targetDateStr && (scheduleData.can_see_inactive || s.is_active) && (!searchQuery || (s.search_text || '').includes(searchQuery)))
-            : [];
-        const dayBookings = targetDateStr
-            ? scheduleData.bookings.filter(b => b.date === targetDateStr && (!searchQuery || (b.search_text || '').includes(searchQuery)))
-            : [];
+        let visibleRooms = scheduleData.rooms;
+        if (selRoomId) {
+            visibleRooms = scheduleData.rooms.filter(function (r) { return r.id === selRoomId; });
+        }
+
+        let daySessions = [];
+        if (periodObj && targetDateStr) {
+            daySessions = scheduleData.sessions.filter(function (s) {
+                return Number(s.period_id) === Number(periodObj.id)
+                    && s.date === targetDateStr
+                    && (scheduleData.can_see_inactive || s.is_active)
+                    && (!searchQuery || (s.search_text || '').includes(searchQuery));
+            });
+        }
+
+        let dayBookings = [];
+        if (targetDateStr) {
+            dayBookings = scheduleData.bookings.filter(function (b) {
+                return b.date === targetDateStr && (!searchQuery || (b.search_text || '').includes(searchQuery));
+            });
+        }
 
         const timeSlots = scheduleData.time_slots || [];
         const totalSlots = timeSlots.length;
         const gridOccupants = {};
         const cellMeta = {};
 
-        visibleRooms.forEach(room => {
-            gridOccupants[room.id] = timeSlots.map(slot => {
+        visibleRooms.forEach(function (room) {
+            gridOccupants[room.id] = timeSlots.map(function (slot) {
                 const st = slot.start;
-                const activeSess = daySessions.find(s => s.is_active && s.room_id === room.id && s.start <= st && s.end > st);
-                const inactiveSess = daySessions.find(s => !s.is_active && s.room_id === room.id && s.start <= st && s.end > st);
-                const bk = dayBookings.find(b => b.room_id === room.id && b.start <= st && b.end > st);
+                const activeSess = daySessions.find(function (s) { return s.is_active && s.room_id === room.id && s.start <= st && s.end > st; });
+                const inactiveSess = daySessions.find(function (s) { return !s.is_active && s.room_id === room.id && s.start <= st && s.end > st; });
+                const bk = dayBookings.find(function (b) { return b.room_id === room.id && b.start <= st && b.end > st; });
                 if (activeSess) return { type: 'active_session', key: `sess_${activeSess.schedule_id}_${activeSess.week_no}`, item: activeSess, inactive: null };
                 if (bk) return { type: 'booking', key: bk.key, item: bk, inactive: inactiveSess || null };
                 if (inactiveSess) return { type: 'inactive_session', key: `inactive_${inactiveSess.schedule_id}_${inactiveSess.week_no}`, item: inactiveSess, inactive: null };
@@ -705,35 +868,56 @@ $(document).ready(function () {
             }
         });
 
-        const nextRoomSig = visibleRooms.map(r => r.id).join(',');
+        const nextRoomSig = visibleRooms.map(function (r) { return r.id; }).join(',');
         const columnsChanged = !isSearchOnly && nextRoomSig !== renderedRoomSig;
 
         if (columnsChanged) {
             if ($.fn.DataTable.isDataTable('#scheduleGridTable')) {
                 $('#scheduleGridTable').DataTable().destroy();
             }
-            $('#scheduleGridThead').html(`<tr><th class="col-jam fw-bold text-secondary text-center" style="font-size: 0.78rem;">Jam</th>${visibleRooms.map(r => `<th class="col-room fw-bold text-dark text-center" style="font-size: 0.78rem;">${escapeHtml(r.label)}</th>`).join('')}</tr>`);
+            const headerCellsHtml = visibleRooms.map(function (r) {
+                return `<th class="col-room fw-bold text-dark text-center" style="font-size: 0.78rem;">${escapeHtml(r.label)}</th>`;
+            }).join('');
+            $('#scheduleGridThead').html(`<tr><th class="col-jam fw-bold text-secondary text-center" style="font-size: 0.78rem;">Jam</th>${headerCellsHtml}</tr>`);
         }
 
-        const isSunday = targetDateStr ? new Date(targetDateStr + 'T00:00:00').getDay() === 0 : false;
+        let isSunday = false;
+        if (targetDateStr) {
+            isSunday = new Date(targetDateStr + 'T00:00:00').getDay() === 0;
+        }
         const minBookingDt = scheduleData.min_booking_datetime || '';
 
-        const rowsHtml = timeSlots.map((slot, slotIdx) => {
+        const rowsHtml = timeSlots.map(function (slot, slotIdx) {
             const isBookable = Boolean(targetDateStr) && !isSunday && (`${targetDateStr} ${slot.start}` >= minBookingDt) && !searchQuery;
-            const bookableFlag = isBookable ? 1 : 0;
+            let bookableFlag = 0;
+            if (isBookable) {
+                bookableFlag = 1;
+            }
 
-            const cellsHtml = visibleRooms.map(room => {
+            const cellsHtml = visibleRooms.map(function (room) {
                 const meta = cellMeta[room.id][slotIdx];
                 if (!meta || !meta.render) return `<td class="d-none spanned-cell"></td>`;
                 const occ = meta.data;
 
                 if (occ.type === 'active_session') {
                     const s = occ.item;
+                    let classCodeHtml = '';
+                    if (s.class_code) {
+                        classCodeHtml = ` <span class="badge text-bg-light border">${escapeHtml(s.class_code)}</span>`;
+                    }
+                    let lecturerHtml = '';
+                    if (s.lecturer_name) {
+                        lecturerHtml = `<div class="small text-dark mt-1" style="font-size: 0.70rem;">${escapeHtml(s.lecturer_name)}</div>`;
+                    }
+                    let noteHtml = '';
+                    if (s.note) {
+                        noteHtml = `<div class="small text-secondary fw-semibold mt-1" style="font-size: 0.70rem;">${escapeHtml(s.note)}</div>`;
+                    }
                     return `<td rowspan="${meta.rowspan}" class="col-room p-2 text-center" style="background-color: ${escapeHtml(s.color_hex)}; vertical-align: middle;">
                         <div class="fw-bold" style="font-size: 0.82rem; line-height: 1.25;">${escapeHtml(s.course_name)}</div>
-                        <div class="small text-secondary mt-1" style="font-size: 0.70rem;">${escapeHtml(s.start)} - ${escapeHtml(s.end)}${s.class_code ? ` <span class="badge text-bg-light border">${escapeHtml(s.class_code)}</span>` : ''}</div>
-                        ${s.lecturer_name ? `<div class="small text-dark mt-1" style="font-size: 0.70rem;">${escapeHtml(s.lecturer_name)}</div>` : ''}
-                        ${s.note ? `<div class="small text-secondary fw-semibold mt-1" style="font-size: 0.70rem;">${escapeHtml(s.note)}</div>` : ''}
+                        <div class="small text-secondary mt-1" style="font-size: 0.70rem;">${escapeHtml(s.start)} - ${escapeHtml(s.end)}${classCodeHtml}</div>
+                        ${lecturerHtml}
+                        ${noteHtml}
                         ${renderManageControls(s, 'mt-2 pt-1 border-top border-dark border-opacity-10')}
                     </td>`;
                 }
@@ -741,31 +925,52 @@ $(document).ready(function () {
                 if (occ.type === 'booking') {
                     const bk = occ.item;
                     const inact = occ.inactive;
-                    const mainHtml = bk.is_pending
-                        ? `<div class="fw-bold text-primary" style="font-size: 0.82rem;">Pending</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div><div class="small text-dark fw-semibold mt-1" style="font-size: 0.72rem;">${escapeHtml(bk.display_requester)}</div>`
-                        : `<div class="fw-bold text-dark" style="font-size: 0.82rem;">${escapeHtml(bk.display_requester)}</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div>`;
-                    const inactHtml = inact ? `<div class="mt-1 pt-1 border-top border-primary border-opacity-25">
-                        <div class="small text-muted" style="font-size: 0.65rem;">${escapeHtml(inact.course_name)}</div>
-                        <div class="small text-danger fw-semibold" style="font-size: 0.65rem;">Diliburkan</div>
-                        ${renderManageControls(inact, 'mt-1')}
-                    </div>` : '';
+                    let mainHtml = '';
+                    if (bk.is_pending) {
+                        mainHtml = `<div class="fw-bold text-primary" style="font-size: 0.82rem;">Pending</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div><div class="small text-dark fw-semibold mt-1" style="font-size: 0.72rem;">${escapeHtml(bk.display_requester)}</div>`;
+                    } else {
+                        mainHtml = `<div class="fw-bold text-dark" style="font-size: 0.82rem;">${escapeHtml(bk.display_requester)}</div><div class="small text-secondary" style="font-size: 0.70rem;">${escapeHtml(bk.start)} - ${escapeHtml(bk.end)}</div>`;
+                    }
+
+                    let inactHtml = '';
+                    if (inact) {
+                        inactHtml = `<div class="mt-1 pt-1 border-top border-primary border-opacity-25">
+                            <div class="small text-muted" style="font-size: 0.65rem;">${escapeHtml(inact.course_name)}</div>
+                            <div class="small text-danger fw-semibold" style="font-size: 0.65rem;">Diliburkan</div>
+                            ${renderManageControls(inact, 'mt-1')}
+                        </div>`;
+                    }
                     return `<td rowspan="${meta.rowspan}" class="col-room p-2 text-center" style="background-color: #BFE3F7; vertical-align: middle;">${mainHtml}${inactHtml}</td>`;
                 }
 
                 if (occ.type === 'inactive_session') {
                     const s = occ.item;
+                    let classCodeHtml = '';
+                    if (s.class_code) {
+                        classCodeHtml = ` <span class="badge text-bg-light border text-muted">${escapeHtml(s.class_code)}</span>`;
+                    }
+                    let lecturerHtml = '';
+                    if (s.lecturer_name) {
+                        lecturerHtml = `<div class="small text-muted mt-1" style="font-size: 0.70rem;">${escapeHtml(s.lecturer_name)}</div>`;
+                    }
                     return `<td rowspan="${meta.rowspan}" class="col-room p-2 text-center" style="background-color: #f8f9fa; border: 1px dashed #adb5bd; vertical-align: middle;">
                         <div class="fw-semibold text-secondary" style="font-size: 0.82rem; line-height: 1.25;">${escapeHtml(s.course_name)}</div>
-                        <div class="small text-muted mt-1" style="font-size: 0.70rem;">${escapeHtml(s.start)} - ${escapeHtml(s.end)}${s.class_code ? ` <span class="badge text-bg-light border text-muted">${escapeHtml(s.class_code)}</span>` : ''}</div>
-                        ${s.lecturer_name ? `<div class="small text-muted mt-1" style="font-size: 0.70rem;">${escapeHtml(s.lecturer_name)}</div>` : ''}
+                        <div class="small text-muted mt-1" style="font-size: 0.70rem;">${escapeHtml(s.start)} - ${escapeHtml(s.end)}${classCodeHtml}</div>
+                        ${lecturerHtml}
                         <div class="small text-danger fw-semibold mt-1" style="font-size: 0.70rem;">${escapeHtml(s.note || 'Diliburkan.')}</div>
                         ${renderManageControls(s, 'mt-2 pt-1 border-top border-secondary border-opacity-25')}
                     </td>`;
                 }
 
-                return isBookable
-                    ? `<td class="col-room empty-slot bg-white p-0" data-bookable="${bookableFlag}" data-room-id="${escapeHtml(room.id)}" data-date="${escapeHtml(targetDateStr)}" data-slot-idx="${slotIdx}" title="Klik atau geser untuk memblok waktu peminjaman di ${escapeHtml(room.label)}"></td>`
-                    : `<td class="col-room unbookable-slot p-0" data-bookable="0" title="${scheduleData.is_internal ? 'Tidak dapat dipinjam (waktu telah lewat)' : 'Tidak dapat dipinjam (minimal pengajuan H-2)'}"></td>`;
+                if (isBookable) {
+                    return `<td class="col-room empty-slot bg-white p-0" data-bookable="${bookableFlag}" data-room-id="${escapeHtml(room.id)}" data-date="${escapeHtml(targetDateStr)}" data-slot-idx="${slotIdx}" title="Klik atau geser untuk memblok waktu peminjaman di ${escapeHtml(room.label)}"></td>`;
+                }
+
+                let unbookableTip = 'Tidak dapat dipinjam (minimal pengajuan H-2)';
+                if (scheduleData.is_internal) {
+                    unbookableTip = 'Tidak dapat dipinjam (waktu telah lewat)';
+                }
+                return `<td class="col-room unbookable-slot p-0" data-bookable="0" title="${unbookableTip}"></td>`;
             }).join('');
 
             return `<tr><td class="col-jam table-light fw-bold text-secondary py-2" style="font-size: 0.78rem; white-space: nowrap;">${escapeHtml(slot.label)}</td>${cellsHtml}</tr>`;
@@ -796,23 +1001,32 @@ $(document).ready(function () {
     if (lockedSelections.length > 0) renderPopupState();
 
     $('#schedulePeriodFilter').on('change', function () {
-        const periodObj = scheduleData.periods.find(p => String(p.id) === String($(this).val() || ''));
+        const currentVal = String($(this).val() || '');
+        const periodObj = scheduleData.periods.find(function (p) { return String(p.id) === currentVal; });
         if (periodObj) {
-            $('#scheduleWeekFilter').html((periodObj.calendar || []).map(w =>
-                `<option value="${w.week_index}" ${Number(w.week_index) === Number(periodObj.default_week_index) ? 'selected' : ''}>${escapeHtml(w.label)}</option>`
-            ).join(''));
+            $('#scheduleWeekFilter').html((periodObj.calendar || []).map(function (w) {
+                let selectedAttr = '';
+                if (Number(w.week_index) === Number(periodObj.default_week_index)) {
+                    selectedAttr = 'selected';
+                }
+                return `<option value="${w.week_index}" ${selectedAttr}>${escapeHtml(w.label)}</option>`;
+            }).join(''));
         }
         renderScheduleFrontend(true);
     });
 
-    $('#scheduleWeekFilter, #scheduleDayFilter, #scheduleRoomFilter').on('change', () => renderScheduleFrontend(true));
+    $('#scheduleWeekFilter, #scheduleDayFilter, #scheduleRoomFilter').on('change', function () {
+        renderScheduleFrontend(true);
+    });
 
     $('#btnResetScheduleFilter').on('click', function () {
         const def = scheduleData.default_state;
         $('#schedulePeriodFilter').val(String(def.period_id || ''));
-        const periodObj = scheduleData.periods.find(p => String(p.id) === String(def.period_id));
+        const periodObj = scheduleData.periods.find(function (p) { return String(p.id) === String(def.period_id); });
         if (periodObj) {
-            $('#scheduleWeekFilter').html((periodObj.calendar || []).map(w => `<option value="${w.week_index}">${escapeHtml(w.label)}</option>`).join(''));
+            $('#scheduleWeekFilter').html((periodObj.calendar || []).map(function (w) {
+                return `<option value="${w.week_index}">${escapeHtml(w.label)}</option>`;
+            }).join(''));
         }
         $('#scheduleWeekFilter').val(String(def.week || 1));
         $('#scheduleDayFilter').val(String(def.day || 1));
@@ -837,12 +1051,15 @@ $(document).ready(function () {
                 headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
                 body: JSON.stringify({ is_active: targetActive }),
             });
-            const json = await resp.json().catch(() => null);
+            const json = await resp.json().catch(function () { return null; });
             if (resp.ok && json?.success) {
-                const updatedIds = Array.isArray(json.schedule_ids) ? json.schedule_ids.map(Number) : [Number(form.dataset.scheduleId)];
+                let updatedIds = [Number(form.dataset.scheduleId)];
+                if (Array.isArray(json.schedule_ids)) {
+                    updatedIds = json.schedule_ids.map(Number);
+                }
                 const targetWeek = Number(json.week_no || form.dataset.weekNo);
-                scheduleData.sessions.forEach(s => {
-                    if (Number(s.week_no) === targetWeek && (updatedIds.includes(Number(s.schedule_id)) || (Array.isArray(s.combined_ids) && s.combined_ids.some(id => updatedIds.includes(Number(id)))))) {
+                scheduleData.sessions.forEach(function (s) {
+                    if (Number(s.week_no) === targetWeek && (updatedIds.includes(Number(s.schedule_id)) || (Array.isArray(s.combined_ids) && s.combined_ids.some(function (id) { return updatedIds.includes(Number(id)); })))) {
                         s.is_active = Boolean(json.is_active);
                         s.note = json.note || '';
                     }
@@ -867,12 +1084,11 @@ $(document).ready(function () {
             const nowMs = Date.now();
             if (nowMs - lastUnbookableNoticeAt > 1500 && window.showAppToast) {
                 lastUnbookableNoticeAt = nowMs;
-                window.showAppToast(
-                    scheduleData.is_internal
-                        ? 'Jadwal ini tidak dapat dipinjam karena waktu kegiatan sudah terlewat.'
-                        : 'Jadwal ini tidak dapat dipinjam. Pengajuan peminjaman oleh visitor wajib minimal H-2 sebelum tanggal kegiatan.',
-                    'warning'
-                );
+                let msg = 'Jadwal ini tidak dapat dipinjam. Pengajuan peminjaman oleh visitor wajib minimal H-2 sebelum tanggal kegiatan.';
+                if (scheduleData.is_internal) {
+                    msg = 'Jadwal ini tidak dapat dipinjam karena waktu kegiatan sudah terlewat.';
+                }
+                window.showAppToast(msg, 'warning');
             }
             return;
         }
@@ -935,7 +1151,11 @@ $(document).ready(function () {
     const overrideModalEl = document.getElementById('overrideSessionModal');
     if (overrideModalEl) {
         $('#overrideSessionDate').on('input', function () {
-            $('#overrideSessionDatePreview').text(this.value ? `Hari terpilih: ${formatIndonesianDate(this.value)}` : '');
+            let previewText = '';
+            if (this.value) {
+                previewText = `Hari terpilih: ${formatIndonesianDate(this.value)}`;
+            }
+            $('#overrideSessionDatePreview').text(previewText);
         });
 
         overrideModalEl.addEventListener('show.bs.modal', function (event) {
@@ -943,16 +1163,25 @@ $(document).ready(function () {
             if (!btn) return;
             const schedId = Number(btn.getAttribute('data-schedule-id'));
             const weekNo = Number(btn.getAttribute('data-week-no'));
-            const sess = scheduleData.sessions.find(s => Number(s.schedule_id) === schedId && Number(s.week_no) === weekNo);
+            const sess = scheduleData.sessions.find(function (s) { return Number(s.schedule_id) === schedId && Number(s.week_no) === weekNo; });
             if (!sess) return;
 
+            let subtitleClassCode = '';
+            if (sess.class_code) {
+                subtitleClassCode = ` (${sess.class_code})`;
+            }
+            let previewDateText = '';
+            if (sess.date) {
+                previewDateText = `Hari terpilih: ${formatIndonesianDate(sess.date)}`;
+            }
+
             $('#overrideSessionForm').attr('action', sess.update_url);
-            $('#overrideSessionSubtitle').text(`${sess.course_name}${sess.class_code ? ' (' + sess.class_code + ')' : ''} • Pertemuan ke-${sess.week_no} (${formatIndonesianDate(sess.date)})`);
+            $('#overrideSessionSubtitle').text(`${sess.course_name}${subtitleClassCode} • Pertemuan ke-${sess.week_no} (${formatIndonesianDate(sess.date)})`);
             $('#overrideParentDateText').text(formatIndonesianDate(sess.default_date) || '-');
             $('#overrideParentRoomText').text(sess.parent_room || '-');
             $('#overrideParentTimeText').text(`${sess.parent_start || ''} - ${sess.parent_end || ''}`);
             $('#overrideSessionDate').val(sess.date);
-            $('#overrideSessionDatePreview').text(sess.date ? `Hari terpilih: ${formatIndonesianDate(sess.date)}` : '');
+            $('#overrideSessionDatePreview').text(previewDateText);
             $('#overrideRoomId').val(sess.override_room || '');
             $('#overrideStartTime').val(sess.override_start || '');
             $('#overrideEndTime').val(sess.override_end || '');

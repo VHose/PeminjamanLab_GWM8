@@ -10,7 +10,12 @@ class StorePeriodHolidayRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('Admin') ?? false;
+        $user = $this->user();
+        if ($user === null) {
+            return false;
+        }
+
+        return $user->hasRole('Admin');
     }
 
     public function rules(): array
@@ -28,7 +33,10 @@ class StorePeriodHolidayRequest extends FormRequest
         $validator->after(function ($v) {
             $periodId = $this->input('period_id');
             $startDate = $this->input('start_date');
-            $endDate = $this->input('end_date') ?: $startDate;
+            $endDate = $this->input('end_date');
+            if (! $endDate) {
+                $endDate = $startDate;
+            }
 
             if (! $periodId || ! $startDate) {
                 return;
@@ -39,13 +47,11 @@ class StorePeriodHolidayRequest extends FormRequest
                 return;
             }
 
-            // Pastikan libur berada di dalam rentang periode
             if ($startDate < $period->start_date->toDateString() || $endDate > $period->end_date->toDateString()) {
                 $v->errors()->add('start_date', "Tanggal libur harus berada di dalam rentang periode ({$period->start_date->format('d/m/Y')} - {$period->end_date->format('d/m/Y')}).");
             }
 
-            // Validasi tidak overlap dengan libur lain di periode yang sama
-            $originalStartDate = $this->input('original_start_date'); // jika update
+            $originalStartDate = $this->input('original_start_date');
             $overlapQuery = PeriodHoliday::where('period_id', $periodId)
                 ->where(function ($q) use ($startDate, $endDate) {
                     $q->where('start_date', '<=', $endDate)

@@ -46,14 +46,21 @@ class AdminUserController extends Controller
 
         $users = collect();
         if ($canManageUsers) {
+            $userSearch = null;
+            if ($activeTab === 'users') {
+                $userSearch = $search;
+            }
             $users = $this->getFilteredInternalUsers(
                 $request,
-                $activeTab === 'users' ? $search : null,
+                $userSearch,
                 $selectedPeriodId
             );
         }
 
-        $visitorSearch = $activeTab === 'visitors' ? $search : null;
+        $visitorSearch = null;
+        if ($activeTab === 'visitors') {
+            $visitorSearch = $search;
+        }
         $visitorUsers = $this->getFilteredVisitorUsers($request, $visitorSearch);
 
         $pendingVisitorBadgeCount = User::where('status', 'pending')
@@ -84,7 +91,6 @@ class AdminUserController extends Controller
 
     private function getFilteredInternalUsers(Request $request, ?string $search, ?int $selectedPeriodId)
     {
-        // Hanya tampilkan pengguna yang sudah terverifikasi email
         $query = User::with(['studyProgram', 'userRoles.role'])
             ->whereNotNull('email_verified_at');
 
@@ -94,7 +100,9 @@ class AdminUserController extends Controller
                   ->orWhere('name', 'like', "%{$search}%")
                   ->orWhere('email', 'like', "%{$search}%")
                   ->orWhere('phone', 'like', "%{$search}%")
-                  ->orWhereHas('studyProgram', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+                  ->orWhereHas('studyProgram', function ($sq) use ($search) {
+                      $sq->where('name', 'like', "%{$search}%");
+                  });
             });
         }
 
@@ -103,7 +111,9 @@ class AdminUserController extends Controller
             if ($roleFilter === 'visitor') {
                 $query->whereDoesntHave('userRoles', function ($q) use ($selectedPeriodId) {
                     $q->where('period_id', $selectedPeriodId)
-                      ->whereHas('role', fn ($rq) => $rq->where('name', '!=', 'Visitor'));
+                      ->whereHas('role', function ($rq) {
+                          $rq->where('name', '!=', 'Visitor');
+                      });
                 });
             } else {
                 $query->whereHas('userRoles', function ($q) use ($selectedPeriodId, $roleFilter) {
@@ -130,11 +140,12 @@ class AdminUserController extends Controller
 
     private function getFilteredVisitorUsers(Request $request, ?string $search)
     {
-        // Daftar pendaftar visitor untuk Tab Visitor (wajib sudah verifikasi email)
         $query = User::query()
             ->whereNotNull('email_verified_at')
             ->where(function ($q) {
-                $q->whereHas('roles', fn ($r) => $r->where('name', 'Visitor'))
+                $q->whereHas('roles', function ($r) {
+                    $r->where('name', 'Visitor');
+                })
                   ->orWhere('id', 'like', 'V%')
                   ->orWhereNotNull('pic_or_instansi');
             });
@@ -234,12 +245,18 @@ class AdminUserController extends Controller
         }
 
         $newActive = ! $user->is_active;
+        if ($newActive) {
+            $newStatus = 'active';
+            $statusStr = 'mengaktifkan';
+        } else {
+            $newStatus = 'rejected';
+            $statusStr = 'menonaktifkan';
+        }
+
         $user->update([
             'is_active' => $newActive,
-            'status' => $newActive ? 'active' : 'rejected',
+            'status' => $newStatus,
         ]);
-
-        $statusStr = $newActive ? 'mengaktifkan' : 'menonaktifkan';
 
         ActivityLog::record(
             $request->user()->id,

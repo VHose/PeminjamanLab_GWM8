@@ -8,7 +8,12 @@ class CopyPeriodRolesRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('Kepala_Lab', 'Admin') ?? false;
+        $user = $this->user();
+        if ($user === null) {
+            return false;
+        }
+
+        return $user->hasRole('Kepala_Lab', 'Admin');
     }
 
     public function rules(): array

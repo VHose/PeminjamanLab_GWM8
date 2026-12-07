@@ -7,9 +7,6 @@ use Illuminate\Validation\Validator;
 
 class UpdateScheduleSessionRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         $user = $this->user();
@@ -17,11 +14,6 @@ class UpdateScheduleSessionRequest extends FormRequest
         return $user !== null && $user->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab');
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
-     */
     public function rules(): array
     {
         return [
@@ -34,9 +26,6 @@ class UpdateScheduleSessionRequest extends FormRequest
         ];
     }
 
-    /**
-     * Configure the validator instance.
-     */
     public function withValidator(Validator $validator): void
     {
         $validator->after(function ($validator) {
@@ -55,7 +44,7 @@ class UpdateScheduleSessionRequest extends FormRequest
                     ->where('week_no', $this->route('weekNo'))
                     ->first();
 
-                if ($session && $session->schedule?->period) {
+                if ($session && $session->schedule && $session->schedule->period) {
                     $periodStart = $session->schedule->period->start_date;
                     $periodEnd = $session->schedule->period->end_date;
                     if ($targetDate->lt($periodStart) || $targetDate->gt($periodEnd)) {
@@ -67,23 +56,16 @@ class UpdateScheduleSessionRequest extends FormRequest
             $startTime = $this->input('start_time');
             $endTime = $this->input('end_time');
 
-            // Jika salah satu dari start_time atau end_time diisi, keduanya harus diisi
             if (($startTime && ! $endTime) || (! $startTime && $endTime)) {
                 $validator->errors()->add('time', 'Jam mulai dan jam selesai harus diisi bersamaan.');
             }
 
-            // end_time harus lebih besar dari start_time jika keduanya diisi
             if ($startTime && $endTime && $endTime <= $startTime) {
                 $validator->errors()->add('end_time', 'Jam selesai harus lebih besar dari jam mulai.');
             }
         });
     }
 
-    /**
-     * Get custom error messages for validator errors.
-     *
-     * @return array<string, string>
-     */
     public function messages(): array
     {
         return [

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\EnsureVisitorApproved;
 use App\Models\User;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
@@ -13,16 +14,8 @@ class EmailVerificationController extends Controller
 {
     private function expireVisitorSession(Request $request): RedirectResponse
     {
-        if (Auth::check()) {
-            Auth::logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-        }
-
-        User::purgeExpiredUnverifiedVisitors();
-
-        return redirect()->route('register')->with(
-            'error',
+        return EnsureVisitorApproved::handleExpiredVisitorSession(
+            $request,
             'Masa verifikasi email (24 jam) telah berakhir dan pendaftaran akun dibatalkan otomatis. Silakan daftar kembali.'
         );
     }

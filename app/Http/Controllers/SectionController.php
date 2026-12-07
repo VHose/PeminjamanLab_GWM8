@@ -93,7 +93,6 @@ class SectionController extends Controller
             return back()->with('success', "Jadwal kelas {$courseName} ({$section->class_code}) dinonaktifkan.");
         }
 
-        // Aktifkan kembali: pastikan tidak ada pertemuan non-libur yang bentrok dengan peminjaman/kuliah lain
         $sessionsToRestore = ScheduleSession::with(['schedule.course', 'schedule.period'])
             ->where('schedule_id', $section->id)
             ->where('note', Schedule::DEACTIVATED_NOTE)
@@ -104,7 +103,11 @@ class SectionController extends Controller
             foreach ($section->period->holidays()->get() as $h) {
                 $cur = $h->start_date->copy();
                 while ($cur->lte($h->end_date)) {
-                    $holidayByDate[$cur->toDateString()] = $h->note ?: 'Hari Libur Akademik';
+                    $holidayNote = 'Hari Libur Akademik';
+                    if ($h->note) {
+                        $holidayNote = $h->note;
+                    }
+                    $holidayByDate[$cur->toDateString()] = $holidayNote;
                     $cur->addDay();
                 }
             }
@@ -175,12 +178,17 @@ class SectionController extends Controller
         $courses = Course::where('is_active', true)->with('studyProgram')->orderBy('id')->get();
         $rooms = Room::where('is_active', true)->orderBy('id')->get();
         $periods = Period::orderByDesc('is_active')->orderByDesc('start_date')->get();
-        $targetPeriodId = $section?->period_id ?? Period::where('is_active', true)->value('id');
+        $targetPeriodId = Period::activeId();
+        if ($section !== null && $section->period_id !== null) {
+            $targetPeriodId = $section->period_id;
+        }
 
         $lecturers = User::where('is_active', true)
             ->where(function ($outer) use ($targetPeriodId, $section) {
                 $outer->whereHas('userRoles', function ($q) use ($targetPeriodId) {
-                    $q->whereHas('role', fn ($r) => $r->whereIn('name', ['Dosen', 'Kepala_Prodi', 'Kepala_Lab']));
+                    $q->whereHas('role', function ($r) {
+                        $r->whereIn('name', ['Dosen', 'Kepala_Prodi', 'Kepala_Lab']);
+                    });
                     if ($targetPeriodId) {
                         $q->where('period_id', $targetPeriodId);
                     }

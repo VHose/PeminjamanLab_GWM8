@@ -114,8 +114,6 @@ class AuthController extends Controller
         return redirect()->route('home');
     }
 
-    /* ── Forgot & Reset Password Flow ── */
-
     public function showForgotPassword(): View
     {
         return view('auth.forgot-password');

@@ -10,19 +10,31 @@
             <a href="{{ route('home') }}" class="btn btn-outline-secondary btn-sm">Lihat Jadwal</a>
         </div>
 
+        @php
+            $hasSessionError = session('error') !== null;
+            $hasSessionSuccess = session('success') !== null;
+            $hasResultAlert = $hasSessionSuccess || $hasSessionError;
+            if ($hasSessionError) {
+                $alertColorClass = 'alert-danger';
+                $alertTitleText = 'Import Jadwal Gagal';
+            } else {
+                $alertColorClass = 'alert-success';
+                $alertTitleText = 'Import Jadwal Selesai!';
+            }
+        @endphp
         <div id="importResultAlert"
-             class="alert {{ session('error') ? 'alert-danger' : 'alert-success' }} alert-dismissible fade show shadow-sm mb-4 {{ (session('success') || session('error')) ? '' : 'd-none' }}"
+             class="alert {{ $alertColorClass }} alert-dismissible fade show shadow-sm mb-4 @if(!$hasResultAlert) d-none @endif"
              role="alert">
             <div class="d-flex justify-content-between align-items-start gap-2">
                 <div>
                     <div class="fw-bold mb-1" id="importResultTitle">
-                        {{ session('error') ? 'Import Jadwal Gagal' : 'Import Jadwal Selesai!' }}
+                        {{ $alertTitleText }}
                     </div>
                     <div id="importResultMessage">{{ session('error') ?? session('success') }}</div>
-                    <div class="small text-muted mt-1 {{ session('success') || session('error') ? '' : 'd-none' }}" id="importResultTime">
+                    <div class="small text-muted mt-1 @if(!$hasResultAlert) d-none @endif" id="importResultTime">
                         Selesai diproses pukul {{ now()->format('d/m/Y H:i:s') }} WIB
                     </div>
-                    <div class="mt-2 d-flex flex-wrap gap-2 {{ session('success') ? '' : 'd-none' }}" id="importResultActions">
+                    <div class="mt-2 d-flex flex-wrap gap-2 @if(!$hasSessionSuccess) d-none @endif" id="importResultActions">
                         <a href="{{ route('home') }}" class="btn btn-sm btn-success">Lihat Jadwal Lab</a>
                         <a href="{{ route('sections.index') }}" class="btn btn-sm btn-outline-success">Lihat Jadwal Kelas Reguler</a>
                     </div>
@@ -41,7 +53,7 @@
                         <select name="period_id" class="form-select @error('period_id') is-invalid @enderror" required>
                             @foreach($allPeriods as $p)
                                 <option value="{{ $p->id }}" @selected(old('period_id', $activePeriod?->id) == $p->id)>
-                                    {{ $p->name }} {{ $p->is_active ? '(Semester Aktif)' : '' }}
+                                    {{ $p->name }} @if($p->is_active) (Semester Aktif) @endif
                                 </option>
                             @endforeach
                         </select>
@@ -71,7 +83,6 @@
                         </div>
                     </div>
 
-                    <!-- Progress Bar Container (Awalnya tersembunyi) -->
                     <div id="progressContainer" class="d-none mb-4 p-3 bg-light rounded border">
                         <div class="d-flex justify-content-between align-items-center mb-1">
                             <span class="small fw-bold text-primary" id="progressStatusText">Mengunggah file...</span>
@@ -132,7 +143,11 @@
         function showResultBanner(isSuccess, titleText, messageText, timeText) {
             if (!resultAlert) return;
             resultAlert.classList.remove('d-none', 'alert-success', 'alert-danger');
-            resultAlert.classList.add(isSuccess ? 'alert-success' : 'alert-danger');
+            if (isSuccess) {
+                resultAlert.classList.add('alert-success');
+            } else {
+                resultAlert.classList.add('alert-danger');
+            }
             resultTitle.textContent = titleText;
             resultMessage.textContent = messageText;
 
@@ -275,7 +290,11 @@
                     progressBar.classList.add('bg-success');
                     progressStatusText.className = 'small fw-bold text-success';
                     progressStatusText.textContent = 'Import Jadwal Selesai!';
-                    progressDetailText.textContent = msg + (payload.completed_at ? ' (' + payload.completed_at + ')' : '');
+                    let timeSuffix = '';
+                    if (payload.completed_at) {
+                        timeSuffix = ' (' + payload.completed_at + ')';
+                    }
+                    progressDetailText.textContent = msg + timeSuffix;
 
                     fileInput.value = '';
                     document.title = '[Selesai] ' + defaultPageTitle;

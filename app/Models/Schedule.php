@@ -66,26 +66,30 @@ class Schedule extends Model
 
     public function isDeactivated(): bool
     {
-        return trim((string) ($this->notes ?? '')) === self::DEACTIVATED_NOTE;
+        $notes = $this->notes;
+        if ($notes === null) {
+            $notes = '';
+        }
+
+        return trim((string) $notes) === self::DEACTIVATED_NOTE;
     }
 
-    /**
-     * Menghasilkan nama mata kuliah sesuai tipe jadwal (Teori vs Praktikum) dan data hasil import:
-     * - Jika type = Praktikum (1): pastikan berlabel "(Praktikum)" (dan "(P)" pada info Gabung bila ada).
-     * - Jika type = Teori (0):
-     *   - Bila course.name terlanjur menyimpan "(Praktikum)" akibat tertimpa baris praktikum saat import,
-     *     ubah menjadi "(Teori)" (serta "(P)" -> "(T)" pada info Gabung).
-     *   - Bila mata kuliah yang sama pada periode tersebut memiliki kelas Teori sekaligus Praktikum,
-     *     tampilkan "(Teori)" pada kelas teori; bila murni teori saja (tanpa kelas praktikum), tampilkan apa adanya.
-     */
     public function displayCourseName(?bool $courseHasBothTypes = null): string
     {
-        $rawName = trim((string) ($this->course?->name ?? ''));
+        $rawName = '';
+        if ($this->course && $this->course->name) {
+            $rawName = trim((string) $this->course->name);
+        }
+
         if ($rawName === '') {
             return 'Kuliah';
         }
 
-        $typeInt = $this->type instanceof ScheduleType ? $this->type->value : (int) $this->type;
+        if ($this->type instanceof ScheduleType) {
+            $typeInt = $this->type->value;
+        } else {
+            $typeInt = (int) $this->type;
+        }
 
         $mainTitle = $rawName;
         $gabungSuffix = '';
@@ -111,10 +115,14 @@ class Schedule extends Model
                     $gabungSuffix = (string) preg_replace('/\(P\)/u', '(T)', $gabungSuffix);
                 }
             } elseif (! preg_match('/\(Teori\)/iu', $mainTitle)) {
-                $hasBoth = $courseHasBothTypes ?? static::where('period_id', $this->period_id)
-                    ->where('course_id', $this->course_id)
-                    ->where('type', ScheduleType::PRACTICUM->value)
-                    ->exists();
+                if ($courseHasBothTypes !== null) {
+                    $hasBoth = $courseHasBothTypes;
+                } else {
+                    $hasBoth = static::where('period_id', $this->period_id)
+                        ->where('course_id', $this->course_id)
+                        ->where('type', ScheduleType::PRACTICUM->value)
+                        ->exists();
+                }
 
                 if ($hasBoth) {
                     $mainTitle .= ' (Teori)';
@@ -122,12 +130,13 @@ class Schedule extends Model
             }
         }
 
-        return $gabungSuffix !== '' ? "{$mainTitle} {$gabungSuffix}" : $mainTitle;
+        if ($gabungSuffix !== '') {
+            return "{$mainTitle} {$gabungSuffix}";
+        }
+
+        return $mainTitle;
     }
 
-    /**
-     * Mengembalikan seluruh jadwal kuliah yang digabung (slot induk periode, hari, ruangan, dan jam yang sama).
-     */
     public function combinedSchedules()
     {
         return static::with(['course', 'lecturer', 'room'])

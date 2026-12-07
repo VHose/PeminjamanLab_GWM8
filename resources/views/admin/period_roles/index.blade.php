@@ -17,7 +17,7 @@
                 <select name="period_id" class="form-select" onchange="this.form.submit()">
                     @foreach($allPeriods as $p)
                         <option value="{{ $p->id }}" @selected($selectedPeriod && $selectedPeriod->id == $p->id)>
-                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
                 </select>
@@ -188,7 +188,6 @@
     @endif
 </div>
 
-{{-- Modal Ubah Peran untuk Setiap Pengguna --}}
 @foreach($groupedUsers as $item)
     <div class="modal fade" id="editUserRolesModal-{{ $item->user->id }}" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
@@ -345,9 +344,13 @@ document.addEventListener('DOMContentLoaded', function() {
         input.addEventListener('keyup', function() {
             const filter = input.value.toLowerCase();
             const rows = table.querySelectorAll('tbody tr');
-            rows.forEach(row => {
+            rows.forEach(function(row) {
                 const text = row.textContent.toLowerCase();
-                row.style.display = text.includes(filter) ? '' : 'none';
+                if (text.includes(filter)) {
+                    row.style.display = '';
+                } else {
+                    row.style.display = 'none';
+                }
             });
         });
     }

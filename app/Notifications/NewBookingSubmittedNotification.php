@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Booking;
+use App\Notifications\Concerns\FormatsBookingDetails;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -10,6 +11,7 @@ use Illuminate\Notifications\Notification;
 
 class NewBookingSubmittedNotification extends Notification implements ShouldQueue
 {
+    use FormatsBookingDetails;
     use Queueable;
 
     public function __construct(public Booking $booking)
@@ -32,7 +34,7 @@ class NewBookingSubmittedNotification extends Notification implements ShouldQueu
             ->line('Daftar Ruangan & Waktu:');
 
         foreach ($this->booking->details as $detail) {
-            $message->line("- {$detail->room->code} ({$detail->start_datetime->format('d/m/Y H:i')} - {$detail->end_datetime->format('H:i')})");
+            $message->line("- {$detail->room->code} ({$this->formatBookingDetailTime($detail)})");
         }
 
         return $message->action('Tinjau Pengajuan', url(route('approvals.index')));

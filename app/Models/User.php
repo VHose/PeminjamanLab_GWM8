@@ -15,6 +15,8 @@ class User extends Authenticatable implements MustVerifyEmail
 {
     use HasFactory, Notifiable;
 
+    public const EXPIRED_VISITOR_HOURS = 24;
+
     protected $table = 'user';
 
     public $incrementing = false;
@@ -63,8 +65,6 @@ class User extends Authenticatable implements MustVerifyEmail
         });
     }
 
-    /* ── Relationships ── */
-
     public function studyProgram(): BelongsTo
     {
         return $this->belongsTo(StudyProgram::class, 'study_program_id');
@@ -95,8 +95,6 @@ class User extends Authenticatable implements MustVerifyEmail
     {
         return $this->hasMany(ActivityLog::class, 'user_id');
     }
-
-    /* ── Active Role Helpers (Per Periode) ── */
 
     private static int $roleCacheGeneration = 0;
 
@@ -135,11 +133,6 @@ class User extends Authenticatable implements MustVerifyEmail
         return $query;
     }
 
-    /**
-     * Ambil daftar nama role user pada periode tertentu (di-cache per instance & di-reset saat role berubah).
-     *
-     * @return array<int, string>
-     */
     public function getRoleNamesForPeriod(?int $periodId = null): array
     {
         if ($this->cachedRoleNamesGen !== self::$roleCacheGeneration) {
@@ -148,18 +141,22 @@ class User extends Authenticatable implements MustVerifyEmail
         }
 
         $targetPeriodId = $periodId ?? $this->activePeriodId();
-        $cacheKey = $targetPeriodId === null ? 'all' : (string) $targetPeriodId;
+        if ($targetPeriodId === null) {
+            $cacheKey = 'all';
+        } else {
+            $cacheKey = (string) $targetPeriodId;
+        }
 
         if (! array_key_exists($cacheKey, $this->cachedRoleNamesByPeriod)) {
             $names = $this->activeRoles($targetPeriodId)
                 ->pluck('role.name')
                 ->all();
 
-            // Safety net: jika periode aktif belum memiliki akun Admin sama sekali di user_role,
-            // pemegang role Admin aktif tetap mempertahankan akses Admin agar tidak terkunci dari panel admin.
             if ($targetPeriodId !== null && $this->is_active && ! in_array('Admin', $names, true)) {
                 $activePeriodHasAdmin = UserRole::where('period_id', $targetPeriodId)
-                    ->whereHas('role', fn ($r) => $r->where('name', 'Admin'))
+                    ->whereHas('role', function ($r) {
+                        $r->where('name', 'Admin');
+                    })
                     ->exists();
 
                 if (! $activePeriodHasAdmin && $this->roles()->where('role.name', 'Admin')->exists()) {
@@ -183,7 +180,6 @@ class User extends Authenticatable implements MustVerifyEmail
             }
         }
 
-        // Jika user tidak punya role aktif pada periode ini, fallback sebagai Visitor
         if (in_array('Visitor', $roleNames, true) && empty($assignedNames)) {
             return true;
         }
@@ -191,7 +187,6 @@ class User extends Authenticatable implements MustVerifyEmail
         return false;
     }
 
-    /** Backward-compat alias for middleware and existing code. */
     public function hasRole(string ...$roles): bool
     {
         return $this->hasActiveRole(...$roles);
@@ -229,8 +224,6 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab');
     }
 
-    /* ── Queued Auth Notifications (Non-Blocking SMTP) ── */
-
     public function sendEmailVerificationNotification(): void
     {
         $this->notify(new \App\Notifications\QueuedVerifyEmailNotification);
@@ -243,9 +236,6 @@ class User extends Authenticatable implements MustVerifyEmail
         static::scheduleQueueWorker();
     }
 
-    /**
-     * Ambil daftar user pemegang role tertentu pada periode aktif.
-     */
     public static function activePeriodRoleHolders(string $roleName)
     {
         $activePeriodId = Period::activeId();
@@ -258,10 +248,6 @@ class User extends Authenticatable implements MustVerifyEmail
         })->get();
     }
 
-    /**
-     * Jalankan paling banyak 1 background queue worker per request HTTP setelah respons terkirim
-     * agar proses SMTP email tidak memblokir submit form / persetujuan.
-     */
     public static function scheduleQueueWorker(): void
     {
         if (app()->runningUnitTests() || config('queue.default') !== 'database') {
@@ -297,22 +283,20 @@ class User extends Authenticatable implements MustVerifyEmail
         });
     }
 
-    /* ── Visitor ID Generation ── */
-
     public static function generateVisitorId(): string
     {
         $last = static::where('id', 'like', 'V%')
             ->selectRaw("MAX(CAST(SUBSTR(id, 2) AS UNSIGNED)) as max_num")
             ->value('max_num');
 
-        $next = ($last ?? 0) + 1;
+        $next = 1;
+        if ($last !== null) {
+            $next = (int) $last + 1;
+        }
 
-        return 'V' . str_pad($next, 6, '0', STR_PAD_LEFT);
+        return 'V' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
     }
 
-    /**
-     * Mengecek apakah akun visitor ini belum memverifikasi email dan sudah melewati batas 24 jam.
-     */
     public function isExpiredUnverifiedVisitor(): bool
     {
         if ($this->isInternal()) {
@@ -327,21 +311,20 @@ class User extends Authenticatable implements MustVerifyEmail
             return false;
         }
 
-        return $this->created_at->lte(now()->subHours(24));
+        return $this->created_at->lte(now()->subHours(self::EXPIRED_VISITOR_HOURS));
     }
 
-    /**
-     * Menghapus permanen akun visitor yang belum memverifikasi email melewati batas waktu 24 jam.
-     */
     public static function purgeExpiredUnverifiedVisitors(): int
     {
         $expiredIds = static::query()
             ->whereNull('email_verified_at')
-            ->where('created_at', '<=', now()->subHours(24))
+            ->where('created_at', '<=', now()->subHours(self::EXPIRED_VISITOR_HOURS))
             ->whereDoesntHave('bookings')
             ->whereDoesntHave('schedules')
             ->whereDoesntHave('userRoles', function ($q) {
-                $q->whereHas('role', fn ($rq) => $rq->where('name', '!=', 'Visitor'));
+                $q->whereHas('role', function ($rq) {
+                    $rq->where('name', '!=', 'Visitor');
+                });
             })
             ->pluck('id')
             ->all();

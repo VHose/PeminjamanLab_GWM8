@@ -64,11 +64,14 @@ class PeriodRoleController extends Controller
         $period = Period::findOrFail($request->input('period_id'));
         $lines = $this->extractStaffLines($request);
 
-        $rolesByName = Role::all()->keyBy(fn ($r) => strtolower($r->name));
+        $rolesByName = Role::all()->keyBy(function ($r) {
+            return strtolower($r->name);
+        });
         $prodiIds = StudyProgram::pluck('id')->all();
-        $processedCount = 0;
 
-        DB::transaction(function () use ($lines, $period, $rolesByName, $prodiIds, &$processedCount) {
+        $processedCount = DB::transaction(function () use ($lines, $period, $rolesByName, $prodiIds) {
+            $count = 0;
+
             foreach ($lines as $rawLine) {
                 $line = trim($rawLine);
                 if ($line === '' || str_starts_with($line, '#')) {
@@ -83,7 +86,10 @@ class PeriodRoleController extends Controller
                 $nik = $cols[0];
                 $name = $cols[1];
                 $email = $cols[2];
-                $roleName = $cols[3] ?? 'Staf_Lab';
+                $roleName = 'Staf_Lab';
+                if (isset($cols[3]) && $cols[3] !== '') {
+                    $roleName = $cols[3];
+                }
                 $prodiId = $cols[4] ?? null;
 
                 if (strtolower($nik) === 'nik' || strtolower($nik) === 'id') {
@@ -91,19 +97,28 @@ class PeriodRoleController extends Controller
                 }
 
                 $roleKey = strtolower(str_replace(' ', '_', $roleName));
-                $role = $rolesByName->get($roleKey) ?? $rolesByName->get('staf_lab');
+                $role = $rolesByName->get($roleKey);
+                if (! $role) {
+                    $role = $rolesByName->get('staf_lab');
+                }
                 if (! $role) {
                     continue;
                 }
 
                 if (! $prodiId) {
                     $prefix = substr($nik, 0, 2);
-                    $prodiId = in_array($prefix, $prodiIds, true) ? $prefix : '00';
+                    if (in_array($prefix, $prodiIds, true)) {
+                        $prodiId = $prefix;
+                    } else {
+                        $prodiId = '00';
+                    }
                 }
 
                 $this->upsertUserAndAssignRole($nik, $name, $email, $prodiId, $role, $period);
-                $processedCount++;
+                $count++;
             }
+
+            return $count;
         });
 
         ActivityLog::record(
@@ -121,16 +136,23 @@ class PeriodRoleController extends Controller
 
     private function extractStaffLines(UploadStaffRequest $request): array
     {
+        $rawContent = null;
         if ($request->hasFile('staff_file')) {
-            $content = file_get_contents($request->file('staff_file')->getRealPath());
-            return preg_split("/\r\n|\n|\r/", (string) $content) ?: [];
+            $rawContent = (string) file_get_contents($request->file('staff_file')->getRealPath());
+        } elseif ($request->filled('staff_text')) {
+            $rawContent = (string) $request->input('staff_text');
         }
 
-        if ($request->filled('staff_text')) {
-            return preg_split("/\r\n|\n|\r/", (string) $request->input('staff_text')) ?: [];
+        if ($rawContent === null) {
+            return [];
         }
 
-        return [];
+        $splitLines = preg_split("/\r\n|\n|\r/", $rawContent);
+        if ($splitLines === false) {
+            return [];
+        }
+
+        return $splitLines;
     }
 
     private function upsertUserAndAssignRole(
@@ -144,7 +166,7 @@ class PeriodRoleController extends Controller
         $user = User::find($nik);
 
         if (! $user) {
-            $rawPassword = strtolower($role->name) === 'dosen' ? $nik . $nik : Str::random(32);
+            $rawPassword = $this->defaultPasswordForRole($role, $nik);
 
             $user = User::create([
                 'id' => $nik,
@@ -157,10 +179,15 @@ class PeriodRoleController extends Controller
                 'email_verified_at' => now(),
             ]);
         } else {
+            $resolvedProdiId = $user->study_program_id;
+            if ($prodiId !== '') {
+                $resolvedProdiId = $prodiId;
+            }
+
             $user->update([
                 'name' => $name,
                 'email' => $email,
-                'study_program_id' => $prodiId ?: $user->study_program_id,
+                'study_program_id' => $resolvedProdiId,
             ]);
         }
 
@@ -169,6 +196,15 @@ class PeriodRoleController extends Controller
             'role_id' => $role->id,
             'period_id' => $period->id,
         ]);
+    }
+
+    private function defaultPasswordForRole(?Role $role, string $userId): string
+    {
+        if ($role && strtolower($role->name) === 'dosen') {
+            return $userId . $userId;
+        }
+
+        return Str::random(32);
     }
 
     public function store(Request $request): RedirectResponse
@@ -185,11 +221,7 @@ class PeriodRoleController extends Controller
         $user = User::find($validated['user_id']);
         if (! $user) {
             $assignedRole = Role::find($validated['role_id']);
-            if ($assignedRole && strtolower($assignedRole->name) === 'dosen') {
-                $rawPassword = $validated['user_id'] . $validated['user_id'];
-            } else {
-                $rawPassword = Str::random(32);
-            }
+            $rawPassword = $this->defaultPasswordForRole($assignedRole, $validated['user_id']);
 
             $user = User::create([
                 'id' => $validated['user_id'],

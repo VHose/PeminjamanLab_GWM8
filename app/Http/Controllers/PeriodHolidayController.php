@@ -22,7 +22,10 @@ class PeriodHolidayController extends Controller
     public function store(StorePeriodHolidayRequest $request, Period $period): RedirectResponse
     {
         $startDate = $request->input('start_date');
-        $endDate = $request->input('end_date') ?: $startDate;
+        $endDate = $request->input('end_date');
+        if (! $endDate) {
+            $endDate = $startDate;
+        }
         $note = $request->input('note');
 
         $holiday = PeriodHoliday::create([

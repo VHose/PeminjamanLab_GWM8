@@ -16,7 +16,7 @@
                 <select id="sectionPeriodFilter" class="form-select form-select-sm" data-default="{{ $activePeriodId }}">
                     @foreach($allPeriods as $p)
                         <option value="{{ $p->id }}" @selected((int) $activePeriodId === (int) $p->id)>
-                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
                 </select>
@@ -72,7 +72,11 @@
                     $dayNames = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu'];
                     $sectionTypesByCourse = [];
                     foreach ($sections as $secItem) {
-                        $tVal = $secItem->type instanceof \App\Enums\ScheduleType ? $secItem->type->value : (int) $secItem->type;
+                        if ($secItem->type instanceof \App\Enums\ScheduleType) {
+                            $tVal = $secItem->type->value;
+                        } else {
+                            $tVal = (int) $secItem->type;
+                        }
                         $sectionTypesByCourse["{$secItem->period_id}|{$secItem->course_id}"][$tVal] = true;
                     }
                 @endphp
@@ -80,8 +84,21 @@
                     @php
                         $secHasBothTypes = count($sectionTypesByCourse["{$section->period_id}|{$section->course_id}"] ?? []) > 1;
                         $isDeactivated = $section->isDeactivated();
+                        if ($isDeactivated) {
+                            $rowStatusVal = '0';
+                            $toggleConfirmText = 'Aktifkan kembali jadwal kelas ini?';
+                            $toggleBtnClass = 'btn-outline-success';
+                            $toggleBtnTitle = 'Aktifkan';
+                            $toggleIconName = 'check';
+                        } else {
+                            $rowStatusVal = '1';
+                            $toggleConfirmText = 'Nonaktifkan jadwal kelas ini? Sesi pertemuan akan ditandai Kelas dinonaktifkan.';
+                            $toggleBtnClass = 'btn-outline-danger';
+                            $toggleBtnTitle = 'Nonaktifkan';
+                            $toggleIconName = 'close';
+                        }
                     @endphp
-                    <tr class="{{ $isDeactivated ? 'table-light text-muted' : '' }}" data-period="{{ $section->period_id }}" data-day="{{ $section->day_of_week }}" data-room="{{ $section->room_id }}" data-status="{{ $isDeactivated ? '0' : '1' }}">
+                    <tr class="@if($isDeactivated) table-light text-muted @endif" data-period="{{ $section->period_id }}" data-day="{{ $section->day_of_week }}" data-room="{{ $section->room_id }}" data-status="{{ $rowStatusVal }}">
                         <td>
                             <span class="badge" style="background-color: {{ $section->course->studyProgram->color_hex ?? '#ccc' }}; color: #000;">
                                 {{ $section->course->studyProgram->id ?? '-' }}
@@ -113,22 +130,12 @@
                         <td>
                             <div class="d-inline-flex gap-1 align-items-center">
                                 <a class="btn btn-sm btn-outline-primary" href="{{ route('sections.edit', $section) }}" title="Ubah" aria-label="Ubah">
-                                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                        <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325"/>
-                                    </svg>
+                                    @include('partials.icon', ['name' => 'edit'])
                                 </a>
-                                <form method="post" action="{{ route('sections.toggle', $section) }}" class="d-inline m-0" data-confirm="{{ $isDeactivated ? 'Aktifkan kembali jadwal kelas ini?' : 'Nonaktifkan jadwal kelas ini? Sesi pertemuan akan ditandai Kelas dinonaktifkan.' }}">
+                                <form method="post" action="{{ route('sections.toggle', $section) }}" class="d-inline m-0" data-confirm="{{ $toggleConfirmText }}">
                                     @csrf
-                                    <button type="submit" class="btn btn-sm {{ $isDeactivated ? 'btn-outline-success' : 'btn-outline-danger' }}" title="{{ $isDeactivated ? 'Aktifkan' : 'Nonaktifkan' }}" aria-label="{{ $isDeactivated ? 'Aktifkan' : 'Nonaktifkan' }}">
-                                        @if($isDeactivated)
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                <path d="M12.736 3.97a.733.733 0 0 1 1.047 0c.286.289.29.756.01 1.05L7.88 12.01a.733.733 0 0 1-1.065.02L3.217 8.384a.757.757 0 0 1 0-1.06.733.733 0 0 1 1.047 0l3.052 3.093 5.4-6.425z"/>
-                                            </svg>
-                                        @else
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                <path d="M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8z"/>
-                                            </svg>
-                                        @endif
+                                    <button type="submit" class="btn btn-sm {{ $toggleBtnClass }}" title="{{ $toggleBtnTitle }}" aria-label="{{ $toggleBtnTitle }}">
+                                        @include('partials.icon', ['name' => $toggleIconName])
                                     </button>
                                 </form>
                                 @if($isDeactivated)
@@ -136,10 +143,7 @@
                                         @csrf
                                         @method('DELETE')
                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Hapus Permanen" aria-label="Hapus Permanen">
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/>
-                                                <path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z"/>
-                                            </svg>
+                                            @include('partials.icon', ['name' => 'trash'])
                                         </button>
                                     </form>
                                 @endif
@@ -159,15 +163,13 @@ $(document).ready(function() {
     const STATE_KEY = 'sections_ui_state_v1';
     const RESTORE_FLAG_KEY = 'sections_restore_state_v1';
 
-    if ($.fn.DataTable.isDataTable('#sectionsTable')) {
-        $('#sectionsTable').DataTable().destroy();
-    }
-
     function setSelectIfValid(selector, value) {
         const el = document.querySelector(selector);
         if (!el || value === undefined || value === null) return false;
         const valStr = String(value);
-        const exists = Array.from(el.options).some(opt => opt.value === valStr);
+        const exists = Array.from(el.options).some(function(opt) {
+            return opt.value === valStr;
+        });
         if (exists) {
             el.value = valStr;
             return true;
@@ -205,15 +207,22 @@ $(document).ready(function() {
         setSelectIfValid('#sectionStatusFilter', savedState.status);
     }
 
-    $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
-        if (settings.nTable.id !== 'sectionsTable') {
-            return true;
-        }
-        const rowNode = settings.aoData[dataIndex]?.nTr;
-        if (!rowNode) {
-            return true;
-        }
+    let initialOrder = [];
+    let initialPageLength = 10;
+    if (savedState && Array.isArray(savedState.order)) {
+        initialOrder = savedState.order;
+    }
+    if (savedState && Number.isInteger(savedState.pageLen)) {
+        initialPageLength = savedState.pageLen;
+    }
 
+    const table = window.initAppDataTable('#sectionsTable', {
+        order: initialOrder,
+        pageLength: initialPageLength,
+        columnDefs: [
+            { orderable: false, targets: [0, 1, 3, 4, 5, 6, 7, 8] }
+        ]
+    }, function(rowNode) {
         const periodVal = String($('#sectionPeriodFilter').val() || '');
         const dayVal = $('#sectionDayFilter').val();
         const roomVal = $('#sectionRoomFilter').val();
@@ -233,14 +242,6 @@ $(document).ready(function() {
         }
 
         return true;
-    });
-
-    const table = $('#sectionsTable').DataTable({
-        order: (savedState && Array.isArray(savedState.order)) ? savedState.order : [],
-        pageLength: (savedState && Number.isInteger(savedState.pageLen)) ? savedState.pageLen : 10,
-        columnDefs: [
-            { orderable: false, targets: [0, 1, 3, 4, 5, 6, 7, 8] }
-        ]
     });
 
     function saveSectionsState() {
@@ -311,7 +312,6 @@ $(document).ready(function() {
         sessionStorage.removeItem(RESTORE_FLAG_KEY);
     });
 
-    // Tandai agar search, filter, halaman, & scroll tetap tersimpan setelah Ubah / Nonaktifkan / Aktifkan / Hapus
     $('#sectionsTable').on('click', 'a[href]', function() {
         saveSectionsState();
         sessionStorage.setItem(RESTORE_FLAG_KEY, '1');

@@ -14,9 +14,6 @@ use Illuminate\Support\Collection;
 
 class ScheduleSessionController extends Controller
 {
-    /**
-     * Meliburkan atau mengaktifkan kembali satu pertemuan kuliah beserta kelas gabungannya.
-     */
     public function toggle(
         Request $request,
         int $scheduleId,
@@ -36,7 +33,10 @@ class ScheduleSessionController extends Controller
                 'note' => ['nullable', 'string', 'max:100'],
             ]);
 
-            $note = $request->input('note') ?: 'Kuliah diliburkan.';
+            $note = $request->input('note');
+            if (! $note) {
+                $note = 'Kuliah diliburkan.';
+            }
 
             foreach ($siblings as $sib) {
                 $sib->update([
@@ -70,7 +70,6 @@ class ScheduleSessionController extends Controller
             return back()->with('success', $msg);
         }
 
-        // Aktifkan kembali: wajib bebas bentrok dengan peminjaman atau kuliah lain
         $conflictMessage = $session->findConflict();
         if ($conflictMessage !== null) {
             $errMsg = "Tidak dapat mengaktifkan pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode}: {$conflictMessage}";
@@ -118,9 +117,6 @@ class ScheduleSessionController extends Controller
         return back()->with('success', $msg);
     }
 
-    /**
-     * Memperbarui override ruangan dan/atau waktu untuk satu sesi pertemuan kuliah (beserta kelas gabungannya).
-     */
     public function update(
         UpdateScheduleSessionRequest $request,
         int $scheduleId,
@@ -131,7 +127,10 @@ class ScheduleSessionController extends Controller
 
         if ($request->boolean('clear_override')) {
             foreach ($siblings as $sib) {
-                $defaultDate = $sib->defaultSessionDate() ?? $sib->session_date->toDateString();
+                $defaultDate = $sib->defaultSessionDate();
+                if (! $defaultDate) {
+                    $defaultDate = $sib->session_date->toDateString();
+                }
                 $sib->update([
                     'session_date' => $defaultDate,
                     'room_id' => $sib->schedule->room_id,
@@ -153,13 +152,31 @@ class ScheduleSessionController extends Controller
             return back()->with('success', "Override pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode} ({$dateFormatted}) berhasil direset ke jadwal induk.");
         }
 
-        $targetDate = $request->filled('session_date')
-            ? $request->input('session_date')
-            : $session->session_date->toDateString();
-        $targetRoomId = $request->filled('room_id') ? $request->input('room_id') : null;
-        $targetStartTime = $request->filled('start_time') ? $request->input('start_time') : null;
-        $targetEndTime = $request->filled('end_time') ? $request->input('end_time') : null;
-        $note = $request->filled('note') ? $request->input('note') : null;
+        if ($request->filled('session_date')) {
+            $targetDate = $request->input('session_date');
+        } else {
+            $targetDate = $session->session_date->toDateString();
+        }
+
+        $targetRoomId = null;
+        if ($request->filled('room_id')) {
+            $targetRoomId = $request->input('room_id');
+        }
+
+        $targetStartTime = null;
+        if ($request->filled('start_time')) {
+            $targetStartTime = $request->input('start_time');
+        }
+
+        $targetEndTime = null;
+        if ($request->filled('end_time')) {
+            $targetEndTime = $request->input('end_time');
+        }
+
+        $note = null;
+        if ($request->filled('note')) {
+            $note = $request->input('note');
+        }
 
         $conflict = $session->findConflict(
             $targetRoomId,
@@ -172,8 +189,8 @@ class ScheduleSessionController extends Controller
             return back()->withErrors(['error' => $conflict])->withInput();
         }
 
-        $formattedStartTime = $this->padSeconds($targetStartTime);
-        $formattedEndTime = $this->padSeconds($targetEndTime);
+        $formattedStartTime = ScheduleSession::padSeconds($targetStartTime);
+        $formattedEndTime = ScheduleSession::padSeconds($targetEndTime);
         $originalDateStr = $session->session_date->toDateString();
 
         foreach ($siblings as $sib) {
@@ -220,12 +237,14 @@ class ScheduleSessionController extends Controller
 
     private function resolveSessionDisplay(ScheduleSession $session, Collection $siblings): array
     {
-        // Utamakan mata kuliah induk yang tidak berlabel "Gabung" untuk judul notifikasi/log
         $primarySession = $session;
         $bestIsGabung = true;
 
         foreach ($siblings as $sib) {
-            $name = $sib->schedule?->course?->name ?? '';
+            $name = '';
+            if ($sib->schedule && $sib->schedule->course && $sib->schedule->course->name) {
+                $name = $sib->schedule->course->name;
+            }
             $isGabung = stripos($name, 'Gabung') !== false;
 
             if (! $isGabung && ($bestIsGabung || $sib->schedule_id < $primarySession->schedule_id)) {
@@ -236,20 +255,17 @@ class ScheduleSessionController extends Controller
             }
         }
 
-        $courseName = $primarySession->schedule?->displayCourseName() ?? 'Kuliah';
-        $classCode = $primarySession->schedule?->class_code ?? '';
+        $courseName = 'Kuliah';
+        $classCode = '';
+        if ($primarySession->schedule) {
+            $courseName = $primarySession->schedule->displayCourseName();
+            if ($primarySession->schedule->class_code) {
+                $classCode = $primarySession->schedule->class_code;
+            }
+        }
         $dateFormatted = $session->session_date->format('d/m/Y');
 
         return [$courseName, $classCode, $dateFormatted];
-    }
-
-    private function padSeconds(?string $time): ?string
-    {
-        if (! $time) {
-            return null;
-        }
-
-        return strlen($time) === 5 ? $time . ':00' : $time;
     }
 
     private function buildOverrideLogDescription(
@@ -268,7 +284,11 @@ class ScheduleSessionController extends Controller
             $parts[] = "hari/tanggal → {$dayName}, {$newDate->format('d/m/Y')}";
         }
         if ($targetRoomId) {
-            $newRoomName = Room::find($targetRoomId)?->name ?? $targetRoomId;
+            $newRoom = Room::find($targetRoomId);
+            $newRoomName = $targetRoomId;
+            if ($newRoom && $newRoom->name) {
+                $newRoomName = $newRoom->name;
+            }
             $parts[] = "ruangan → {$newRoomName}";
         }
         if ($targetStartTime && $targetEndTime) {
@@ -278,6 +298,10 @@ class ScheduleSessionController extends Controller
             $parts[] = "Catatan: {$note}";
         }
 
-        return ! empty($parts) ? implode(', ', $parts) : 'Perubahan override disimpan.';
+        if (! empty($parts)) {
+            return implode(', ', $parts);
+        }
+
+        return 'Perubahan override disimpan.';
     }
 }

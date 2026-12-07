@@ -8,7 +8,12 @@ class AdminResetPasswordRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasRole('Admin') ?? false;
+        $user = $this->user();
+        if ($user === null) {
+            return false;
+        }
+
+        return $user->hasRole('Admin');
     }
 
     public function rules(): array

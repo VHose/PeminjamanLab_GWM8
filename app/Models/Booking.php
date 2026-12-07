@@ -60,7 +60,7 @@ class Booking extends Model
 
     public function requester(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'user_id');
+        return $this->user();
     }
 
     public function parent(): BelongsTo
@@ -85,17 +85,123 @@ class Booking extends Model
 
     public function getStatusLabelAttribute(): string
     {
-        return $this->status?->label() ?? 'Tidak Diketahui';
+        if ($this->status !== null) {
+            return $this->status->label();
+        }
+
+        return 'Tidak Diketahui';
     }
 
     public function getTypeLabelAttribute(): string
     {
-        return BookingType::label((int) ($this->type ?? 0));
+        $type = 0;
+        if ($this->type !== null) {
+            $type = (int) $this->type;
+        }
+
+        return BookingType::label($type);
     }
 
     public function getRequesterNameAttribute(): string
     {
-        return $this->pic_name ?? $this->user?->name ?? '-';
+        if ($this->pic_name !== null && $this->pic_name !== '') {
+            return $this->pic_name;
+        }
+
+        if ($this->user && $this->user->name) {
+            return $this->user->name;
+        }
+
+        return '-';
+    }
+
+    public function statusValue(): int
+    {
+        if ($this->status instanceof BookingStatus) {
+            return $this->status->value;
+        }
+
+        return (int) $this->status;
+    }
+
+    public function earliestDetail(): ?BookingDetail
+    {
+        if ($this->relationLoaded('details')) {
+            return $this->details->sortBy('start_datetime')->first();
+        }
+
+        return $this->details()
+            ->orderBy('booking_date')
+            ->orderBy('start_time')
+            ->first();
+    }
+
+    public function rescheduleParentId(): ?int
+    {
+        $type = 0;
+        if ($this->type !== null) {
+            $type = (int) $this->type;
+        }
+
+        if ($type === BookingType::RESCHEDULE) {
+            return $this->parent_booking_id;
+        }
+
+        return null;
+    }
+
+    public function isWithinVisitorH2Window(BookingDetail $firstDetail): bool
+    {
+        return $firstDetail->booking_date->copy()->startOfDay()->lt(now()->startOfDay()->addDays(2));
+    }
+
+    public function canBeChangedBy(User $user): bool
+    {
+        if ((string) $this->user_id !== (string) $user->id) {
+            return false;
+        }
+
+        if ($this->statusValue() !== BookingStatus::APPROVED->value) {
+            return false;
+        }
+
+        $firstDetail = $this->earliestDetail();
+        if (! $firstDetail) {
+            return false;
+        }
+
+        if ($user->isInternal()) {
+            return \Carbon\Carbon::parse($firstDetail->start_datetime)->gt(now());
+        }
+
+        return ! $this->isWithinVisitorH2Window($firstDetail);
+    }
+
+    public function canBeCancelledBy(User $user): bool
+    {
+        if ((string) $this->user_id !== (string) $user->id) {
+            return false;
+        }
+
+        $statusVal = $this->statusValue();
+        if (! in_array($statusVal, [BookingStatus::PENDING_KAPRODI->value, BookingStatus::PENDING_KALAB->value, BookingStatus::APPROVED->value], true)) {
+            return false;
+        }
+
+        $firstDetail = $this->earliestDetail();
+        if (! $firstDetail) {
+            return true;
+        }
+
+        if ($statusVal === BookingStatus::APPROVED->value) {
+            if ($user->isInternal()) {
+                return \Carbon\Carbon::parse($firstDetail->start_datetime)->gt(now());
+            }
+
+            return ! $this->isWithinVisitorH2Window($firstDetail);
+        }
+
+        return now()->lt(\Carbon\Carbon::parse($firstDetail->start_datetime));
     }
 
     public function notifyNewSubmission(): void

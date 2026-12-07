@@ -19,7 +19,7 @@
                     <option value="">Semua Periode</option>
                     @foreach($allPeriods as $p)
                         <option value="{{ $p->id }}" data-start="{{ $p->start_date->toDateString() }}" data-end="{{ $p->end_date->toDateString() }}">
-                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
                 </select>
@@ -51,8 +51,12 @@
                 <tbody>
                     @foreach($pendingBookings as $booking)
                         @php
-                            $bStatusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
-                            $rowDates = $booking->details->map(fn($d) => $d->booking_date->toDateString())->unique()->join(',');
+                            $bStatusVal = $booking->statusValue();
+                            $dateList = [];
+                            foreach ($booking->details as $d) {
+                                $dateList[$d->booking_date->toDateString()] = true;
+                            }
+                            $rowDates = implode(',', array_keys($dateList));
                             $rowRooms = $booking->details->pluck('room_id')->unique()->join(',');
                             $qMeta = $bookingQueueMeta[$booking->id] ?? ['has_lock' => false, 'locked_until' => null, 'max_queue' => 1];
                         @endphp
@@ -64,7 +68,11 @@
                                 @endif
                                 <div class="small text-secondary">{{ $booking->created_at?->format('d/m/Y H:i') }}</div>
                                 @if($isKaprodi && $isKalab)
-                                    <span class="badge text-bg-light border text-secondary mt-1">{{ $bStatusVal === 0 ? 'Tahap Kaprodi' : 'Tahap Kalab' }}</span>
+                                    @if($bStatusVal === 0)
+                                        <span class="badge text-bg-light border text-secondary mt-1">Tahap Kaprodi</span>
+                                    @else
+                                        <span class="badge text-bg-light border text-secondary mt-1">Tahap Kalab</span>
+                                    @endif
                                 @endif
                             </td>
                             <td style="max-width: 260px;">
@@ -78,8 +86,19 @@
                             </td>
                             <td>
                                 @foreach($booking->details->take(2) as $dt)
-                                    <div class="{{ !$loop->last ? 'mb-1' : '' }}">
-                                        <span class="fw-semibold">{{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '-') }}</span>
+                                    @php
+                                        if ($dt->room) {
+                                            $roomLabel = $dt->room->labelWithCapacity();
+                                        } else {
+                                            $roomLabel = $dt->room_id ?? '-';
+                                        }
+                                        $rowClass = 'mb-1';
+                                        if ($loop->last) {
+                                            $rowClass = '';
+                                        }
+                                    @endphp
+                                    <div class="{{ $rowClass }}">
+                                        <span class="fw-semibold">{{ $roomLabel }}</span>
                                         <span class="small text-muted text-nowrap">({{ $dt->start_datetime->format('d/m/Y') }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</span>
                                     </div>
                                 @endforeach
@@ -105,43 +124,7 @@
 @push('scripts')
 <script>
 $(document).ready(function() {
-    if ($.fn.DataTable.isDataTable('#pendingBookingsTable')) {
-        $('#pendingBookingsTable').DataTable().destroy();
-    }
-
-    $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
-        if (settings.nTable.id !== 'pendingBookingsTable') {
-            return true;
-        }
-
-        const rowNode = settings.aoData[dataIndex]?.nTr;
-        if (!rowNode) {
-            return true;
-        }
-
-        const $periodOpt = $('#approvalPeriodFilter option:selected');
-        const periodVal = $('#approvalPeriodFilter').val();
-        const roomVal = $('#approvalRoomFilter').val();
-
-        if (periodVal) {
-            const pStart = $periodOpt.data('start');
-            const pEnd = $periodOpt.data('end');
-            const rowDates = (rowNode.getAttribute('data-dates') || '').split(',').filter(Boolean);
-            const inPeriod = rowDates.some(function(d) {
-                return d >= pStart && d <= pEnd;
-            });
-            if (!inPeriod) return false;
-        }
-
-        if (roomVal) {
-            const rowRooms = (rowNode.getAttribute('data-rooms') || '').split(',').filter(Boolean);
-            if (!rowRooms.includes(roomVal)) return false;
-        }
-
-        return true;
-    });
-
-    const table = $('#pendingBookingsTable').DataTable({
+    const table = window.initAppDataTable('#pendingBookingsTable', {
         order: [],
         language: {
             emptyTable: "Tidak ada pengajuan yang sedang menunggu persetujuan Anda saat ini.",
@@ -150,23 +133,14 @@ $(document).ready(function() {
         columnDefs: [
             { orderable: false, targets: [1, 2, 3] }
         ]
+    }, function(rowNode) {
+        return window.matchesPeriodAndRoomFilter(rowNode, '#approvalPeriodFilter', '#approvalRoomFilter');
     });
 
-    function syncApprovalResetBtn() {
-        const hasFilter = $('#approvalPeriodFilter').val() !== ''
-            || $('#approvalRoomFilter').val() !== '';
-        $('#btnResetApprovalFilter').toggleClass('d-none', !hasFilter);
-    }
-
-    $('#approvalPeriodFilter, #approvalRoomFilter').on('change', function() {
-        syncApprovalResetBtn();
-        table.draw();
-    });
-
-    $('#btnResetApprovalFilter').on('click', function() {
-        $('#approvalPeriodFilter, #approvalRoomFilter').val('');
-        syncApprovalResetBtn();
-        table.draw();
+    window.bindPeriodRoomTableFilters(table, {
+        periodId: '#approvalPeriodFilter',
+        roomId: '#approvalRoomFilter',
+        resetBtnId: '#btnResetApprovalFilter'
     });
 });
 </script>

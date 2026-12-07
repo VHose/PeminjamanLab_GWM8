@@ -18,28 +18,7 @@
     </div>
 </div>
 
-@if(!auth()->user()->isInternal())
-    @if(!auth()->user()->hasVerifiedEmail())
-        <div class="alert alert-warning d-flex align-items-center justify-content-between mb-4 shadow-sm" role="alert">
-            <div>
-                <strong>Email Belum Terverifikasi:</strong> Silakan verifikasi alamat email Anda agar dapat mengajukan peminjaman laboratorium.
-            </div>
-            <a href="{{ route('verification.notice') }}" class="btn btn-sm btn-warning text-dark fw-semibold text-nowrap ms-3">Verifikasi Sekarang</a>
-        </div>
-    @elseif(auth()->user()->status === 'pending' || !auth()->user()->is_active)
-        <div class="alert alert-secondary d-flex align-items-center mb-4 shadow-sm" role="alert">
-            <div>
-                <strong>Pendaftaran Menunggu Persetujuan:</strong> Akun Anda telah terverifikasi email dan saat ini sedang menunggu persetujuan (approval) oleh Kepala Lab / Staf Lab. Tombol pengajuan peminjaman akan otomatis aktif setelah akun Anda disetujui.
-            </div>
-        </div>
-    @elseif(auth()->user()->status === 'rejected')
-        <div class="alert alert-danger d-flex align-items-center mb-4 shadow-sm" role="alert">
-            <div>
-                <strong>Akun Tidak Disetujui:</strong> Pendaftaran akun visitor Anda tidak disetujui oleh pengelola laboratorium. Silakan hubungi Staf Lab atau Kepala Lab.
-            </div>
-        </div>
-    @endif
-@endif
+@include('partials.visitor-status-alert', ['compact' => false])
 
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-white py-3">
@@ -50,7 +29,7 @@
                     <option value="">Semua Periode</option>
                     @foreach($allPeriods as $p)
                         <option value="{{ $p->id }}" data-start="{{ $p->start_date->toDateString() }}" data-end="{{ $p->end_date->toDateString() }}">
-                            {{ $p->name }} {{ $p->is_active ? '(Aktif)' : '' }}
+                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
                 </select>
@@ -95,30 +74,19 @@
                 <tbody>
                     @php
                         $isInternalUser = auth()->user()->isInternal();
-                        $currentUserId = (string) auth()->id();
-                        $nowTs = now();
+                        $currentUser = auth()->user();
                     @endphp
                     @foreach($bookings as $booking)
                         @php
-                            $firstSlot = $booking->details->sortBy('start_datetime')->first();
-                            $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
-                            $isOwner = (string) $booking->user_id === $currentUserId;
-                            $hasNotStarted = $firstSlot ? $nowTs->lt(\Carbon\Carbon::parse($firstSlot->start_datetime)) : true;
-                            $meetsDeadline = $firstSlot
-                                ? ($isInternalUser
-                                    ? \Carbon\Carbon::parse($firstSlot->start_datetime)->gt($nowTs)
-                                    : $firstSlot->booking_date->copy()->startOfDay()->gte($nowTs->copy()->startOfDay()->addDays(2)))
-                                : true;
+                            $statusVal = $booking->statusValue();
+                            $canCancel = $booking->canBeCancelledBy($currentUser);
+                            $canChange = $booking->canBeChangedBy($currentUser);
 
-                            $canCancel = $isOwner
-                                && in_array($statusVal, [0, 1, 2])
-                                && ($statusVal === 2 ? $meetsDeadline : $hasNotStarted);
-
-                            $canChange = $isOwner
-                                && $statusVal === 2
-                                && $meetsDeadline;
-
-                            $rowDates = $booking->details->map(fn($d) => $d->booking_date->toDateString())->unique()->join(',');
+                            $dateList = [];
+                            foreach ($booking->details as $d) {
+                                $dateList[$d->booking_date->toDateString()] = true;
+                            }
+                            $rowDates = implode(',', array_keys($dateList));
                             $rowRooms = $booking->details->pluck('room_id')->unique()->join(',');
                             $attCount = (int) ($booking->attachments_count ?? $booking->attachments?->count() ?? 0);
                         @endphp
@@ -137,8 +105,19 @@
                             </td>
                             <td class="text-start">
                                 @foreach($booking->details->take(2) as $dt)
-                                    <div class="{{ !$loop->last ? 'mb-1' : '' }}">
-                                        <span class="fw-semibold">{{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '') }}</span>
+                                    @php
+                                        if ($dt->room) {
+                                            $dtRoomLabel = $dt->room->labelWithCapacity();
+                                        } else {
+                                            $dtRoomLabel = $dt->room_id ?? '';
+                                        }
+                                        $dtRowClass = 'mb-1';
+                                        if ($loop->last) {
+                                            $dtRowClass = '';
+                                        }
+                                    @endphp
+                                    <div class="{{ $dtRowClass }}">
+                                        <span class="fw-semibold">{{ $dtRoomLabel }}</span>
                                         <span class="small text-muted text-nowrap">({{ $dt->start_datetime->format('d/m/Y') }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</span>
                                     </div>
                                 @endforeach
@@ -162,9 +141,7 @@
                                     <a class="btn btn-sm btn-outline-primary" href="{{ route('bookings.show', $booking) }}">Detail</a>
                                     @if($canChange)
                                         <a class="btn btn-sm btn-outline-warning" href="{{ route('bookings.change', $booking) }}" title="Ubah Jadwal" aria-label="Ubah Jadwal">
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                                                <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325"/>
-                                            </svg>
+                                            @include('partials.icon', ['name' => 'edit'])
                                         </a>
                                     @endif
                                     @if($canCancel)
@@ -186,40 +163,17 @@
 @push('scripts')
 <script>
 $(document).ready(function() {
-    if ($.fn.DataTable.isDataTable('#bookingsTable')) {
-        $('#bookingsTable').DataTable().destroy();
-    }
-
-    $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
-        if (settings.nTable.id !== 'bookingsTable') {
-            return true;
+    const table = window.initAppDataTable('#bookingsTable', {
+        order: [],
+        columnDefs: [
+            { orderable: false, targets: [1, 2, 3, 4] }
+        ]
+    }, function(rowNode) {
+        if (!window.matchesPeriodAndRoomFilter(rowNode, '#bookingPeriodFilter', '#bookingRoomFilter')) {
+            return false;
         }
 
-        const rowNode = settings.aoData[dataIndex]?.nTr;
-        if (!rowNode) {
-            return true;
-        }
-
-        const $periodOpt = $('#bookingPeriodFilter option:selected');
-        const periodVal = $('#bookingPeriodFilter').val();
-        const roomVal = $('#bookingRoomFilter').val();
         const statusVal = $('#bookingStatusFilter').val();
-
-        if (periodVal) {
-            const pStart = $periodOpt.data('start');
-            const pEnd = $periodOpt.data('end');
-            const rowDates = (rowNode.getAttribute('data-dates') || '').split(',').filter(Boolean);
-            const inPeriod = rowDates.some(function(d) {
-                return d >= pStart && d <= pEnd;
-            });
-            if (!inPeriod) return false;
-        }
-
-        if (roomVal) {
-            const rowRooms = (rowNode.getAttribute('data-rooms') || '').split(',').filter(Boolean);
-            if (!rowRooms.includes(roomVal)) return false;
-        }
-
         if (statusVal !== '') {
             const rowStatus = rowNode.getAttribute('data-status') || '';
             if (statusVal === 'done') {
@@ -232,29 +186,11 @@ $(document).ready(function() {
         return true;
     });
 
-    const table = $('#bookingsTable').DataTable({
-        order: [],
-        columnDefs: [
-            { orderable: false, targets: [1, 2, 3, 4] }
-        ]
-    });
-
-    function syncBookingResetBtn() {
-        const hasFilter = $('#bookingPeriodFilter').val() !== ''
-            || $('#bookingRoomFilter').val() !== ''
-            || $('#bookingStatusFilter').val() !== '';
-        $('#btnResetBookingFilter').toggleClass('d-none', !hasFilter);
-    }
-
-    $('#bookingPeriodFilter, #bookingRoomFilter, #bookingStatusFilter').on('change', function() {
-        syncBookingResetBtn();
-        table.draw();
-    });
-
-    $('#btnResetBookingFilter').on('click', function() {
-        $('#bookingPeriodFilter, #bookingRoomFilter, #bookingStatusFilter').val('');
-        syncBookingResetBtn();
-        table.draw();
+    window.bindPeriodRoomTableFilters(table, {
+        periodId: '#bookingPeriodFilter',
+        roomId: '#bookingRoomFilter',
+        extraFilterIds: ['#bookingStatusFilter'],
+        resetBtnId: '#btnResetBookingFilter'
     });
 });
 </script>

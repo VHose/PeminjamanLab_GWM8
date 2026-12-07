@@ -28,7 +28,7 @@
                 <h2 class="h5 fw-bold mb-0">Informasi Peminjaman</h2>
                 <div>
                     @php
-                        $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
+                        $statusVal = $booking->statusValue();
                     @endphp
                     @if(in_array($statusVal, [2, 3], true))
                         <span class="badge text-bg-success fs-6">Selesai</span>
@@ -49,7 +49,13 @@
                     </div>
                     <div class="col-md-6">
                         <div class="text-secondary small">Kontak PIC (Telepon / WA)</div>
-                        <div class="fw-bold fs-6">{{ $booking->pic_phone ?: '-' }}</div>
+                        <div class="fw-bold fs-6">
+                            @if($booking->pic_phone)
+                                {{ $booking->pic_phone }}
+                            @else
+                                -
+                            @endif
+                        </div>
                     </div>
                     <div class="col-12">
                         <div class="text-secondary small">Tujuan Kegiatan</div>
@@ -83,8 +89,14 @@
                             <div class="list-group-item d-flex justify-content-between align-items-center py-3 flex-wrap gap-2">
                                 <div>
                                     <div class="fw-semibold text-dark">{{ $att->original_name }}</div>
+                                    @php
+                                        $uploadedTimeText = '-';
+                                        if ($att->created_at) {
+                                            $uploadedTimeText = $att->created_at->translatedFormat('d F Y, H:i');
+                                        }
+                                    @endphp
                                     <div class="small text-secondary">
-                                        {{ $att->formatted_size }} &bull; Diunggah {{ $att->created_at ? $att->created_at->translatedFormat('d F Y, H:i') : '-' }}
+                                        {{ $att->formatted_size }} &bull; Diunggah {{ $uploadedTimeText }}
                                     </div>
                                 </div>
                                 <div class="d-flex gap-2">
@@ -113,7 +125,14 @@
             </div>
 
             @if($canApproveKaprodi || $canApproveKalab)
-                <form method="post" action="{{ $canApproveKaprodi ? route('approvals.decideKaprodi', $booking) : route('approvals.decideKalab', $booking) }}" id="approvalChecklistForm">
+                @php
+                    if ($canApproveKaprodi) {
+                        $approvalActionUrl = route('approvals.decideKaprodi', $booking);
+                    } else {
+                        $approvalActionUrl = route('approvals.decideKalab', $booking);
+                    }
+                @endphp
+                <form method="post" action="{{ $approvalActionUrl }}" id="approvalChecklistForm">
                     @csrf
                     <input type="hidden" name="checklist_mode" value="1">
                     <input type="hidden" name="status" id="approvalChecklistStatusInput" value="approved">
@@ -140,24 +159,30 @@
                             @php
                                 $dKey = $dt->getRouteKey();
                                 $meta = $detailMeta[$dKey] ?? ['lock' => null, 'is_available' => true, 'queue_position' => 1, 'can_approve' => true];
-                                $dStatusVal = $dt->status instanceof \App\Enums\BookingDetailStatus ? $dt->status->value : (int) $dt->status;
+                                $dStatusVal = $dt->statusValue();
                                 $isPendingDetail = $dStatusVal === \App\Enums\BookingDetailStatus::PENDING->value;
                                 $isLocked = $meta['lock'] !== null;
                                 $isAvail = (bool) $meta['is_available'];
                                 $canCheckThis = $isPendingDetail && ! $isLocked && $isAvail;
+
+                                if ($dt->room) {
+                                    $detailRoomLabel = $dt->room->labelWithCapacity();
+                                } else {
+                                    $detailRoomLabel = $dt->room_id ?? '-';
+                                }
                             @endphp
                             <tr>
                                 @if($canApproveKaprodi || $canApproveKalab)
                                     <td class="text-center">
                                         @if($isPendingDetail)
-                                            <input class="form-check-input room-approve-checkbox" type="checkbox" name="approved_details[]" value="{{ $dKey }}" {{ $canCheckThis ? 'checked' : 'disabled' }}>
+                                            <input class="form-check-input room-approve-checkbox" type="checkbox" name="approved_details[]" value="{{ $dKey }}" @if($canCheckThis) checked @else disabled @endif>
                                         @else
                                             <span class="text-muted">-</span>
                                         @endif
                                     </td>
                                 @endif
                                 <td class="fw-bold">
-                                    {{ $dt->room ? $dt->room->labelWithCapacity() : ($dt->room_id ?? '-') }}
+                                    {{ $detailRoomLabel }}
                                     @if($isPendingDetail && ($meta['queue_position'] ?? 1) > 1)
                                         <span class="badge text-bg-warning text-dark ms-1">Antrean #{{ $meta['queue_position'] }}</span>
                                     @endif
@@ -204,7 +229,11 @@
                         <div class="d-flex justify-content-end gap-2 flex-wrap">
                             <button type="button" class="btn btn-outline-danger" id="btnRejectAllChecklist">Tolak Semua</button>
                             <button type="submit" class="btn btn-success fw-semibold" id="btnSubmitChecklist">
-                                {{ $canApproveKaprodi ? 'Simpan Keputusan Kaprodi (Teruskan ke Kalab)' : 'Simpan Keputusan Kepala Lab' }}
+                                @if($canApproveKaprodi)
+                                    Simpan Keputusan Kaprodi (Teruskan ke Kalab)
+                                @else
+                                    Simpan Keputusan Kepala Lab
+                                @endif
                             </button>
                         </div>
                     </div>
@@ -213,24 +242,9 @@
         </div>
 
         @php
-            $firstSlot = $booking->details->sortBy('start_datetime')->first();
-            $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
-            $isOwner = (string) $booking->user_id === (string) auth()->id();
-            $isOwnerInternal = auth()->user()->isInternal();
-            $hasNotStarted = $firstSlot ? now()->lt(\Carbon\Carbon::parse($firstSlot->start_datetime)) : true;
-            $meetsDeadline = $firstSlot
-                ? ($isOwnerInternal
-                    ? \Carbon\Carbon::parse($firstSlot->start_datetime)->gt(now())
-                    : $firstSlot->booking_date->copy()->startOfDay()->gte(now()->startOfDay()->addDays(2)))
-                : true;
-
-            $canCancel = $isOwner
-                && in_array($statusVal, [0, 1, 2])
-                && ($statusVal === 2 ? $meetsDeadline : $hasNotStarted);
-
-            $canChange = $isOwner
-                && $statusVal === 2
-                && $meetsDeadline;
+            $currentUser = auth()->user();
+            $canCancel = $booking->canBeCancelledBy($currentUser);
+            $canChange = $booking->canBeChangedBy($currentUser);
         @endphp
 
         @if($canCancel || $canChange)
@@ -272,21 +286,24 @@ document.addEventListener('DOMContentLoaded', function () {
             checkAll.disabled = true;
             return;
         }
-        checkAll.checked = boxes.every(cb => cb.checked);
+        checkAll.checked = boxes.every(function (cb) { return cb.checked; });
     }
 
     if (checkAll) {
         checkAll.addEventListener('change', function () {
-            boxes.forEach(cb => { cb.checked = this.checked; });
+            const isChecked = this.checked;
+            boxes.forEach(function (cb) { cb.checked = isChecked; });
         });
     }
 
-    boxes.forEach(cb => cb.addEventListener('change', syncCheckAllState));
+    boxes.forEach(function (cb) {
+        cb.addEventListener('change', syncCheckAllState);
+    });
     syncCheckAllState();
 
     if (btnRejectAll) {
         btnRejectAll.addEventListener('click', function () {
-            boxes.forEach(cb => { cb.checked = false; });
+            boxes.forEach(function (cb) { cb.checked = false; });
             syncCheckAllState();
             statusInput.value = 'rejected';
             if (!notesInput.value.trim()) {
@@ -296,13 +313,17 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
                 return;
             }
-            form.requestSubmit ? form.requestSubmit() : form.submit();
+            if (typeof form.requestSubmit === 'function') {
+                form.requestSubmit();
+            } else {
+                form.submit();
+            }
         });
     }
 
     form.addEventListener('submit', function (e) {
         const allBoxes = Array.from(form.querySelectorAll('.room-approve-checkbox'));
-        const checkedCount = allBoxes.filter(cb => cb.checked && !cb.disabled).length;
+        const checkedCount = allBoxes.filter(function (cb) { return cb.checked && !cb.disabled; }).length;
         const rejectedCount = allBoxes.length - checkedCount;
 
         if (checkedCount === 0) {

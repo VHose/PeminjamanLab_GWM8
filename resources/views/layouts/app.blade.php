@@ -6,7 +6,6 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ config('app.name', 'Peminjaman Ruangan Lab GWM') }}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-    <!-- Datatables CSS -->
     <link rel="stylesheet" href="{{ asset('assets/css/plugin/datatables/dataTables.bootstrap5.min.css') }}">
     <style>
         .sidebar {
@@ -103,7 +102,6 @@
             justify-content: flex-end;
             margin-bottom: 0;
         }
-        /* ── Simple Bottom-Right Stacked Toast & Confirm UI ── */
         .app-toast-stack {
             position: fixed;
             right: 20px;
@@ -179,7 +177,7 @@
             <div class="collapse d-lg-block flex-grow-1 sidebar-content" id="sidebarCollapse">
                 <ul class="nav nav-pills flex-column mb-auto">
                     <li class="nav-item">
-                        <a class="nav-link {{ request()->routeIs('home*') ? 'active' : '' }}" href="{{ route('home') }}">
+                        <a class="nav-link @if(request()->routeIs('home*')) active @endif" href="{{ route('home') }}">
                             Jadwal & Denah
                         </a>
                     </li>
@@ -187,12 +185,12 @@
                     @auth
                         <div class="sidebar-heading">Layanan Peminjaman</div>
                         <li class="nav-item">
-                            <a class="nav-link {{ request()->routeIs('bookings.index') ? 'active' : '' }}" href="{{ route('bookings.index') }}">
+                            <a class="nav-link @if(request()->routeIs('bookings.index')) active @endif" href="{{ route('bookings.index') }}">
                                 Riwayat Peminjaman
                             </a>
                         </li>
                         <li class="nav-item">
-                            <a class="nav-link {{ request()->routeIs('bookings.create') ? 'active' : '' }}" href="{{ route('bookings.create') }}">
+                            <a class="nav-link @if(request()->routeIs('bookings.create')) active @endif" href="{{ route('bookings.create') }}">
                                 Ajukan Peminjaman
                             </a>
                         </li>
@@ -200,7 +198,7 @@
                         @if(auth()->user()->hasRole('Kepala_Prodi', 'Kepala_Lab'))
                             <div class="sidebar-heading">Validasi & Approval</div>
                             <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('approvals.*') ? 'active' : '' }}" href="{{ route('approvals.index') }}">
+                                <a class="nav-link @if(request()->routeIs('approvals.*')) active @endif" href="{{ route('approvals.index') }}">
                                     Persetujuan Peminjaman
                                 </a>
                             </li>
@@ -210,12 +208,20 @@
                             <div class="sidebar-heading">Manajemen Lab & Pengguna</div>
                             @if(auth()->user()->hasRole('Kepala_Lab', 'Admin', 'Staf_Lab'))
                                 @php
-                                    $pendingVisitors = $pendingVisitorCount ?? \App\Models\User::where('status', 'pending')->whereNotNull('email_verified_at')->count();
+                                    if (isset($pendingVisitorCount)) {
+                                        $pendingVisitors = $pendingVisitorCount;
+                                    } else {
+                                        $pendingVisitors = \App\Models\User::where('status', 'pending')->whereNotNull('email_verified_at')->count();
+                                    }
                                     $isUserOrVisitorActive = request()->routeIs('admin.users.*') || request()->routeIs('admin.period-roles.*') || request()->routeIs('admin.visitor-approvals.*');
+                                    $visitorMenuTitle = 'Persetujuan Visitor';
+                                    if (auth()->user()->hasRole('Kepala_Lab', 'Admin')) {
+                                        $visitorMenuTitle = 'Kelola Pengguna & Visitor';
+                                    }
                                 @endphp
                                 <li class="nav-item">
-                                    <a class="nav-link d-flex justify-content-between align-items-center {{ $isUserOrVisitorActive ? 'active' : '' }}" href="{{ route('admin.users.index') }}">
-                                        <span>{{ auth()->user()->hasRole('Kepala_Lab', 'Admin') ? 'Kelola Pengguna & Visitor' : 'Persetujuan Visitor' }}</span>
+                                    <a class="nav-link d-flex justify-content-between align-items-center @if($isUserOrVisitorActive) active @endif" href="{{ route('admin.users.index') }}">
+                                        <span>{{ $visitorMenuTitle }}</span>
                                         @if($pendingVisitors > 0)
                                             <span class="badge rounded-pill bg-warning text-dark">{{ $pendingVisitors }}</span>
                                         @endif
@@ -223,13 +229,13 @@
                                 </li>
                             @endif
                             <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('sections.*') ? 'active' : '' }}" href="{{ route('sections.index') }}">
+                                <a class="nav-link @if(request()->routeIs('sections.*')) active @endif" href="{{ route('sections.index') }}">
                                     Jadwal Kelas Reguler
                                 </a>
                             </li>
                             @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
                                 <li class="nav-item">
-                                    <a class="nav-link {{ request()->routeIs('admin.schedules.import*') ? 'active' : '' }}" href="{{ route('admin.schedules.import') }}">
+                                    <a class="nav-link @if(request()->routeIs('admin.schedules.import*')) active @endif" href="{{ route('admin.schedules.import') }}">
                                         Import Jadwal Kuliah
                                     </a>
                                 </li>
@@ -239,13 +245,13 @@
                         @if(auth()->user()->hasRole('Admin'))
                             <div class="sidebar-heading">Administrasi Sistem</div>
                             <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('admin.periods.*') || request()->routeIs('admin.holidays.*') ? 'active' : '' }}" href="{{ route('admin.periods.index') }}">
+                                <a class="nav-link @if(request()->routeIs('admin.periods.*') || request()->routeIs('admin.holidays.*')) active @endif" href="{{ route('admin.periods.index') }}">
                                     Periode Semester
                                 </a>
                             </li>
 
                             <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('master.*') ? 'active' : '' }}" href="{{ route('master.index', 'rooms') }}">
+                                <a class="nav-link @if(request()->routeIs('master.*')) active @endif" href="{{ route('master.index', 'rooms') }}">
                                     Master Data
                                 </a>
                             </li>
@@ -254,7 +260,7 @@
                         @if(auth()->user()->hasRole('Staf_Lab', 'Kepala_Prodi', 'Kepala_Lab', 'Admin'))
                             <div class="sidebar-heading">Audit & Laporan</div>
                             <li class="nav-item">
-                                <a class="nav-link {{ request()->routeIs('logs.*') ? 'active' : '' }}" href="{{ route('logs.index') }}">
+                                <a class="nav-link @if(request()->routeIs('logs.*')) active @endif" href="{{ route('logs.index') }}">
                                     Log Audit
                                 </a>
                             </li>
@@ -267,7 +273,15 @@
                 <div>
                     @auth
                         @php
-                            $activeRoleNames = collect(auth()->user()->getRoleNamesForPeriod())->map(fn($n) => str_replace('_', ' ', $n))->join(', ') ?: 'Visitor';
+                            $formattedRoles = [];
+                            foreach (auth()->user()->getRoleNamesForPeriod() as $roleNameItem) {
+                                $formattedRoles[] = str_replace('_', ' ', $roleNameItem);
+                            }
+                            if (!empty($formattedRoles)) {
+                                $activeRoleNames = implode(', ', $formattedRoles);
+                            } else {
+                                $activeRoleNames = 'Visitor';
+                            }
                         @endphp
                         <div class="dropdown">
                             <a href="#" class="d-flex align-items-center text-white text-decoration-none dropdown-toggle p-2 rounded hover-bg" data-bs-toggle="dropdown" aria-expanded="false">
@@ -311,7 +325,6 @@
         </div>
     </div>
 
-    {{-- Stack Pop-up Alert & Confirm Pojok Kanan Bawah --}}
     <div id="appToastStack" class="app-toast-stack" aria-live="polite" aria-atomic="false">
         @if(session('success'))
             <div class="app-toast-card toast-success" data-auto-dismiss="4500" role="alert">
@@ -357,14 +370,150 @@
         @endif
     </div>
 
-    <!-- jQuery & Bootstrap -->
     <script src="{{ asset('assets/js/plugin/datatables/jquery.min.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
-    
-    <!-- Datatables -->
     <script src="{{ asset('assets/js/plugin/datatables/datatables.min.js') }}"></script>
     <script src="{{ asset('assets/js/plugin/datatables/dataTables.bootstrap5.min.js') }}"></script>
     <script>
+        window.escapeHtml = function (str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        };
+
+        window.initAppDataTable = function (selector, options, filterCallback) {
+            if (typeof window.jQuery === 'undefined' || typeof $.fn.DataTable === 'undefined') {
+                return null;
+            }
+
+            var tableEl = document.querySelector(selector);
+            if (!tableEl) {
+                return null;
+            }
+
+            if (typeof filterCallback === 'function') {
+                $.fn.dataTable.ext.search.push(function (settings, searchData, dataIndex) {
+                    if (!settings.nTable || settings.nTable.id !== tableEl.id) {
+                        return true;
+                    }
+                    var api = new $.fn.dataTable.Api(settings);
+                    var rowNode = api.row(dataIndex).node();
+                    if (!rowNode) {
+                        return true;
+                    }
+                    return filterCallback(rowNode, searchData, dataIndex, api);
+                });
+            }
+
+            if ($.fn.DataTable.isDataTable(selector)) {
+                $(selector).DataTable().destroy();
+            }
+
+            return $(selector).DataTable(options || {});
+        };
+
+        window.matchesPeriodAndRoomFilter = function (rowNode, periodSelector, roomSelector) {
+            var $periodOpt = $(periodSelector + ' option:selected');
+            var periodVal = $(periodSelector).val();
+            var roomVal = $(roomSelector).val();
+
+            if (periodVal) {
+                var pStart = $periodOpt.data('start');
+                var pEnd = $periodOpt.data('end');
+                var rowDates = (rowNode.getAttribute('data-dates') || '').split(',').filter(Boolean);
+                var inPeriod = rowDates.some(function (d) {
+                    return d >= pStart && d <= pEnd;
+                });
+                if (!inPeriod) {
+                    return false;
+                }
+            }
+
+            if (roomVal) {
+                var rowRooms = (rowNode.getAttribute('data-rooms') || '').split(',').filter(Boolean);
+                if (!rowRooms.includes(roomVal)) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+
+        window.bindPeriodRoomTableFilters = function (table, config) {
+            if (!table || !config) {
+                return;
+            }
+
+            var extraIds = config.extraFilterIds || [];
+
+            function hasAnyFilterSelected() {
+                if (config.periodId && $(config.periodId).val()) {
+                    return true;
+                }
+                if (config.roomId && $(config.roomId).val()) {
+                    return true;
+                }
+                for (var i = 0; i < extraIds.length; i++) {
+                    if ($(extraIds[i]).val() !== '') {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            function syncResetVisibility() {
+                if (config.resetBtnId) {
+                    $(config.resetBtnId).toggleClass('d-none', !hasAnyFilterSelected());
+                }
+            }
+
+            var allIds = [];
+            if (config.periodId) allIds.push(config.periodId);
+            if (config.roomId) allIds.push(config.roomId);
+            for (var i = 0; i < extraIds.length; i++) {
+                allIds.push(extraIds[i]);
+            }
+
+            $(allIds.join(', ')).on('change', function () {
+                syncResetVisibility();
+                table.draw();
+            });
+
+            if (config.resetBtnId) {
+                $(config.resetBtnId).on('click', function () {
+                    $(allIds.join(', ')).val('');
+                    syncResetVisibility();
+                    table.draw();
+                });
+            }
+
+            syncResetVisibility();
+        };
+
+        window.bindVisitorRejectModal = function () {
+            var rejectModalEl = document.getElementById('sharedVisitorRejectModal');
+            if (!rejectModalEl) {
+                return;
+            }
+
+            rejectModalEl.addEventListener('show.bs.modal', function (event) {
+                var btn = event.relatedTarget;
+                if (!btn) {
+                    return;
+                }
+                var form = document.getElementById('sharedVisitorRejectForm');
+                if (form) {
+                    form.action = btn.getAttribute('data-reject-url') || '';
+                }
+                document.getElementById('sharedRejectUserTitle').textContent = btn.getAttribute('data-user-title') || '-';
+                document.getElementById('sharedRejectUserMeta').textContent = btn.getAttribute('data-user-meta') || '-';
+                document.getElementById('sharedRejectReason').value = '';
+            });
+        };
+
         if (typeof $.fn.dataTable !== 'undefined') {
             $.fn.dataTable.ext.errMode = 'none';
             $.extend(true, $.fn.dataTable.defaults, {
@@ -394,12 +543,17 @@
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const btnToggle = document.getElementById('btnToggleSidebar');
-            
+
             function updateToggleIcon() {
                 if (btnToggle) {
                     const isCollapsed = document.body.classList.contains('sidebar-collapsed');
-                    btnToggle.innerHTML = isCollapsed ? '&gt;' : '&lt;';
-                    btnToggle.setAttribute('title', isCollapsed ? 'Buka Sidebar' : 'Tutup Sidebar');
+                    if (isCollapsed) {
+                        btnToggle.innerHTML = '&gt;';
+                        btnToggle.setAttribute('title', 'Buka Sidebar');
+                    } else {
+                        btnToggle.innerHTML = '&lt;';
+                        btnToggle.setAttribute('title', 'Tutup Sidebar');
+                    }
                 }
             }
 
@@ -412,19 +566,22 @@
                 btnToggle.addEventListener('click', function () {
                     document.body.classList.toggle('sidebar-collapsed');
                     const isCollapsed = document.body.classList.contains('sidebar-collapsed');
-                    localStorage.setItem('sidebar_collapsed', isCollapsed ? '1' : '0');
+                    if (isCollapsed) {
+                        localStorage.setItem('sidebar_collapsed', '1');
+                    } else {
+                        localStorage.setItem('sidebar_collapsed', '0');
+                    }
                     updateToggleIcon();
                 });
             }
 
-            // ── Global Bottom-Right Stacked Alert & Confirm System ──
             const toastStack = document.getElementById('appToastStack');
 
             function dismissToastCard(card) {
                 if (!card || card.dataset.dismissed === '1') return;
                 card.dataset.dismissed = '1';
                 card.classList.add('hiding');
-                setTimeout(() => {
+                setTimeout(function () {
                     if (card.parentNode) card.parentNode.removeChild(card);
                 }, 200);
             }
@@ -433,23 +590,27 @@
                 let timer = null;
                 const closeBtn = card.querySelector('.app-toast-close');
                 if (closeBtn) {
-                    closeBtn.addEventListener('click', () => dismissToastCard(card));
+                    closeBtn.addEventListener('click', function () {
+                        dismissToastCard(card);
+                    });
                 }
                 if (delayMs > 0) {
-                    const start = () => {
-                        timer = setTimeout(() => dismissToastCard(card), delayMs);
-                    };
-                    const stop = () => {
+                    function startTimer() {
+                        timer = setTimeout(function () {
+                            dismissToastCard(card);
+                        }, delayMs);
+                    }
+                    function stopTimer() {
                         if (timer) clearTimeout(timer);
-                    };
-                    card.addEventListener('mouseenter', stop);
-                    card.addEventListener('mouseleave', start);
-                    start();
+                    }
+                    card.addEventListener('mouseenter', stopTimer);
+                    card.addEventListener('mouseleave', startTimer);
+                    startTimer();
                 }
             }
 
             if (toastStack) {
-                toastStack.querySelectorAll('.app-toast-card[data-auto-dismiss]').forEach(card => {
+                toastStack.querySelectorAll('.app-toast-card[data-auto-dismiss]').forEach(function (card) {
                     const ms = parseInt(card.getAttribute('data-auto-dismiss') || '4500', 10);
                     attachAutoDismiss(card, ms);
                 });
@@ -457,7 +618,13 @@
 
             window.showAppToast = function (message, type = 'info', duration = 4500) {
                 if (!toastStack) return;
-                const variant = ['success', 'warning', 'danger', 'info'].includes(type) ? type : (type === 'error' ? 'danger' : 'info');
+                let variant = 'info';
+                if (['success', 'warning', 'danger', 'info'].includes(type)) {
+                    variant = type;
+                } else if (type === 'error') {
+                    variant = 'danger';
+                }
+
                 const card = document.createElement('div');
                 card.className = `app-toast-card toast-${variant}`;
                 card.setAttribute('role', 'alert');
@@ -482,10 +649,6 @@
                 attachAutoDismiss(card, duration);
             };
 
-            window.alert = function (msg) {
-                window.showAppToast(String(msg ?? ''), 'warning', 5000);
-            };
-
             window.showAppConfirm = function (message, onConfirm, options = {}) {
                 if (!toastStack) {
                     if (typeof onConfirm === 'function') onConfirm();
@@ -494,7 +657,11 @@
 
                 const isDanger = Boolean(options.danger);
                 const card = document.createElement('div');
-                card.className = `app-toast-card ${isDanger ? 'toast-danger' : 'toast-info'}`;
+                if (isDanger) {
+                    card.className = 'app-toast-card toast-danger';
+                } else {
+                    card.className = 'app-toast-card toast-info';
+                }
                 card.setAttribute('role', 'alertdialog');
 
                 const titleEl = document.createElement('div');
@@ -519,15 +686,19 @@
 
                 const btnOk = document.createElement('button');
                 btnOk.type = 'button';
-                btnOk.className = `btn btn-sm ${isDanger ? 'btn-danger' : 'btn-primary'} px-3 py-1 fw-semibold`;
+                if (isDanger) {
+                    btnOk.className = 'btn btn-sm btn-danger px-3 py-1 fw-semibold';
+                } else {
+                    btnOk.className = 'btn btn-sm btn-primary px-3 py-1 fw-semibold';
+                }
                 btnOk.style.fontSize = '0.78rem';
                 btnOk.textContent = options.confirmText || 'Ya, Lanjutkan';
 
-                btnCancel.addEventListener('click', () => {
+                btnCancel.addEventListener('click', function () {
                     dismissToastCard(card);
                 });
 
-                btnOk.addEventListener('click', () => {
+                btnOk.addEventListener('click', function () {
                     dismissToastCard(card);
                     if (typeof onConfirm === 'function') {
                         onConfirm();
@@ -545,7 +716,6 @@
                 btnOk.focus();
             };
 
-            // Delegated listener for buttons with [data-confirm]
             document.addEventListener('click', function (e) {
                 const btn = e.target.closest('button[data-confirm], a[data-confirm]');
                 if (!btn) return;
@@ -565,7 +735,6 @@
                 }, { danger: isDanger });
             }, true);
 
-            // Delegated listener for forms with [data-confirm]
             document.addEventListener('submit', function (e) {
                 const form = e.target.closest('form[data-confirm]');
                 if (!form) return;

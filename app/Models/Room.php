@@ -22,7 +22,11 @@ class Room extends Model
 
     public function labelWithCapacity(): string
     {
-        return $this->capacity ? "{$this->id} ({$this->capacity})" : (string) $this->id;
+        if ($this->capacity) {
+            return "{$this->id} ({$this->capacity})";
+        }
+
+        return (string) $this->id;
     }
 
     protected function casts(): array

@@ -1,4 +1,3 @@
-<?php /** @var \App\Models\User $user */ ?>
 @extends('layouts.app')
 
 @section('content')
@@ -7,7 +6,11 @@
         <div class="card shadow-sm border-0">
             <div class="card-header bg-white py-3">
                 <h1 class="h5 fw-bold mb-0">
-                    {{ $isForced ? 'Wajib Ganti Kata Sandi Awal' : 'Ganti Kata Sandi' }}
+                    @if($isForced)
+                        Wajib Ganti Kata Sandi Awal
+                    @else
+                        Ganti Kata Sandi
+                    @endif
                 </h1>
             </div>
             <div class="card-body p-4">

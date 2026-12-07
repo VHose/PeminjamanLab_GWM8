@@ -93,19 +93,12 @@
 @push('scripts')
 <script>
 $(document).ready(function() {
-    if ($.fn.DataTable.isDataTable('#logsTable')) {
-        $('#logsTable').DataTable().destroy();
-    }
-
-    $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
-        if (settings.nTable.id !== 'logsTable') {
-            return true;
-        }
-        const rowNode = settings.aoData[dataIndex]?.nTr;
-        if (!rowNode) {
-            return true;
-        }
-
+    const table = window.initAppDataTable('#logsTable', {
+        order: [[0, 'desc']],
+        columnDefs: [
+            { orderable: false, targets: [2, 3] }
+        ]
+    }, function(rowNode) {
         const actionVal = $('#logActionFilter').val();
         const dateFrom = $('#logDateFromFilter').val();
         const dateTo = $('#logDateToFilter').val();
@@ -120,13 +113,6 @@ $(document).ready(function() {
         if (dateTo && rowDate > dateTo) return false;
 
         return true;
-    });
-
-    const table = $('#logsTable').DataTable({
-        order: [[0, 'desc']],
-        columnDefs: [
-            { orderable: false, targets: [2, 3] }
-        ]
     });
 
     function syncLogResetBtn() {

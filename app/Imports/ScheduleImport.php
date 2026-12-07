@@ -92,7 +92,10 @@ class ScheduleImport implements ToCollection
                 $sksRaw = $this->readRowValue($row, $headerMap, ['sks buku', 'sks_buku', 'sks real', 'sks_real', 'sks'], null);
                 $nik = $this->readRowValue($row, $headerMap, ['nik', 'dosen_id'], 3);
                 $dosenNama = $this->readRowValue($row, $headerMap, ['dosen', 'nama dosen'], 4);
-                $kodeKelas = $this->readRowValue($row, $headerMap, ['kodekelas', 'kode kelas', 'kelas'], 5) ?: 'A';
+                $kodeKelas = $this->readRowValue($row, $headerMap, ['kodekelas', 'kode kelas', 'kelas'], 5);
+                if (! $kodeKelas) {
+                    $kodeKelas = 'A';
+                }
                 $hariText = $this->readRowValue($row, $headerMap, ['hari text', 'hari'], 6);
                 $jamAwal = $this->readRowValue($row, $headerMap, ['jamawal', 'jam awal'], 7);
                 $jamAkhir = $this->readRowValue($row, $headerMap, ['jamakhir', 'jam akhir'], 8);
@@ -103,7 +106,6 @@ class ScheduleImport implements ToCollection
                     continue;
                 }
 
-                // Lewati mata kuliah yang sengaja dinonaktifkan tanpa menghapus riwayat periode sebelumnya
                 $cleanKodeMk = trim((string) $kodeMk);
                 $existingCourse = $existingCourses->get($cleanKodeMk);
                 if ($existingCourse && ! $existingCourse->is_active) {
@@ -120,7 +122,10 @@ class ScheduleImport implements ToCollection
                 $roomId = self::ROOM_MAPPING[$cleanRuang];
 
                 $cleanHari = strtolower(trim((string) $hariText));
-                $dayOfWeek = self::DAY_MAPPING[$cleanHari] ?? null;
+                $dayOfWeek = null;
+                if (isset(self::DAY_MAPPING[$cleanHari])) {
+                    $dayOfWeek = self::DAY_MAPPING[$cleanHari];
+                }
                 if (! $dayOfWeek) {
                     $this->skippedCount++;
                     continue;
@@ -134,7 +139,11 @@ class ScheduleImport implements ToCollection
                 }
 
                 $mainTitleForType = preg_replace('/\(Gabung\b.*$/iu', '', (string) $namaMk);
-                $type = stripos((string) $mainTitleForType, 'praktikum') !== false ? 1 : 0;
+                if (stripos((string) $mainTitleForType, 'praktikum') !== false) {
+                    $type = 1;
+                } else {
+                    $type = 0;
+                }
 
                 if ($sksRaw !== null && $sksRaw !== '') {
                     $sks = trim((string) $sksRaw);
@@ -152,8 +161,12 @@ class ScheduleImport implements ToCollection
                 }
 
                 $seenTypesByCourse[$cleanKodeMk][$type] = true;
+                $rawCourseTitle = $cleanKodeMk;
+                if ($namaMk) {
+                    $rawCourseTitle = (string) $namaMk;
+                }
                 $masterCourseName = $this->resolveMasterCourseName(
-                    (string) ($namaMk ?: $cleanKodeMk),
+                    $rawCourseTitle,
                     count($seenTypesByCourse[$cleanKodeMk]) > 1
                 );
 
@@ -172,11 +185,16 @@ class ScheduleImport implements ToCollection
                     $existingCourses->put($cleanKodeMk, Course::find($cleanKodeMk));
                 }
 
+                $shortClassCode = substr((string) $kodeKelas, 0, 3);
+                if (! $shortClassCode) {
+                    $shortClassCode = 'A';
+                }
+
                 Schedule::updateOrInsert(
                     [
                         'period_id' => $this->period->id,
                         'course_id' => $cleanKodeMk,
-                        'class_code' => substr((string) $kodeKelas, 0, 3) ?: 'A',
+                        'class_code' => $shortClassCode,
                         'type' => $type,
                         'day_of_week' => $dayOfWeek,
                         'start_time' => $startTime,
@@ -232,20 +250,32 @@ class ScheduleImport implements ToCollection
 
     private function readRowValue(Collection $row, array $headerMap, array $keys, ?int $defaultIndex): mixed
     {
+        $val = null;
+        $found = false;
+
         foreach ($keys as $key) {
             $lowerKey = strtolower($key);
             if (isset($headerMap[$lowerKey]) && isset($row[$headerMap[$lowerKey]])) {
                 $val = $row[$headerMap[$lowerKey]];
-                return is_string($val) ? trim($val) : $val;
+                $found = true;
+                break;
             }
         }
 
-        if ($defaultIndex !== null && isset($row[$defaultIndex])) {
+        if (! $found && $defaultIndex !== null && isset($row[$defaultIndex])) {
             $val = $row[$defaultIndex];
-            return is_string($val) ? trim($val) : $val;
+            $found = true;
         }
 
-        return null;
+        if (! $found) {
+            return null;
+        }
+
+        if (is_string($val)) {
+            return trim($val);
+        }
+
+        return $val;
     }
 
     private function normalizeTime(mixed $timeStr): ?string
@@ -269,14 +299,22 @@ class ScheduleImport implements ToCollection
 
     private function syncLecturer(mixed $nik, mixed $dosenNama, array $validProdiIds, ?int $dosenRoleId, $now): string
     {
-        $userId = $nik ? trim((string) $nik) : null;
+        $userId = null;
+        if ($nik) {
+            $userId = trim((string) $nik);
+        }
 
         if (! $userId || strtolower($userId) === 'team teaching' || strlen($userId) > 10) {
+            $teamName = 'Team Teaching';
+            if ($dosenNama) {
+                $teamName = (string) $dosenNama;
+            }
+
             User::updateOrInsert(
                 ['id' => 'DOSEN_TEAM'],
                 [
                     'study_program_id' => '00',
-                    'name' => $dosenNama ?: 'Team Teaching',
+                    'name' => $teamName,
                     'email' => 'teamteaching@maranatha.ac.id',
                     'password' => Hash::make('DOSEN_TEAMDOSEN_TEAM'),
                     'is_active' => true,
@@ -291,13 +329,22 @@ class ScheduleImport implements ToCollection
         }
 
         $prefixProdi = substr($userId, 0, 2);
-        $prodiId = in_array($prefixProdi, $validProdiIds, true) ? $prefixProdi : '00';
+        if (in_array($prefixProdi, $validProdiIds, true)) {
+            $prodiId = $prefixProdi;
+        } else {
+            $prodiId = '00';
+        }
+
+        $lecturerName = "Dosen {$userId}";
+        if ($dosenNama) {
+            $lecturerName = (string) $dosenNama;
+        }
 
         User::updateOrInsert(
             ['id' => $userId],
             [
                 'study_program_id' => $prodiId,
-                'name' => $dosenNama ?: "Dosen {$userId}",
+                'name' => $lecturerName,
                 'email' => "{$userId}@maranatha.ac.id",
                 'password' => Hash::make($userId . $userId),
                 'is_active' => true,
@@ -326,7 +373,6 @@ class ScheduleImport implements ToCollection
             return $title;
         }
 
-        // Jika MK memiliki Teori sekaligus Praktikum, simpan nama dasar bersih agar tidak saling menimpa
         if (preg_match('/^(.*?)\s*(\(Gabung\b.*\))$/iu', $title, $m)) {
             $cleanMain = trim((string) preg_replace('/\s*\((Teori|Praktikum)\)/iu', '', $m[1]));
             $cleaned = trim("{$cleanMain} {$m[2]}");
@@ -334,6 +380,10 @@ class ScheduleImport implements ToCollection
             $cleaned = trim((string) preg_replace('/\s*\((Teori|Praktikum)\)/iu', '', $title));
         }
 
-        return $cleaned !== '' ? $cleaned : $title;
+        if ($cleaned !== '') {
+            return $cleaned;
+        }
+
+        return $title;
     }
 }

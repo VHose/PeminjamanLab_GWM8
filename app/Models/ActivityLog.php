@@ -35,12 +35,13 @@ class ActivityLog extends Model
 
     public function getCreatedAtAttribute($value)
     {
-        return $value ? Carbon::parse($value) : null;
+        if (! $value) {
+            return null;
+        }
+
+        return Carbon::parse($value);
     }
 
-    /**
-     * Helper untuk mencatat log aktivitas dengan presisi mikrodetik pada PK created_at.
-     */
     public static function record(
         ?string $userId,
         string $action,
@@ -51,9 +52,18 @@ class ActivityLog extends Model
     ): self {
         $timestamp = Carbon::now()->format('Y-m-d H:i:s.u');
 
-        // Pastikan tidak ada collision PK mikrodetik jika terjadi insert beruntun cepat
         while (static::where('created_at', $timestamp)->exists()) {
             $timestamp = Carbon::parse($timestamp)->addMicroseconds(1)->format('Y-m-d H:i:s.u');
+        }
+
+        $truncatedDescription = null;
+        if ($description !== null) {
+            $truncatedDescription = substr($description, 0, 255);
+        }
+
+        $resolvedIp = $ipAddress;
+        if ($resolvedIp === null && request()) {
+            $resolvedIp = request()->ip();
         }
 
         return static::create([
@@ -62,8 +72,8 @@ class ActivityLog extends Model
             'action' => substr($action, 0, 30),
             'subject_type' => substr($subjectType, 0, 30),
             'subject_id' => substr((string) $subjectId, 0, 30),
-            'description' => $description ? substr($description, 0, 255) : null,
-            'ip_address' => $ipAddress ?? request()?->ip(),
+            'description' => $truncatedDescription,
+            'ip_address' => $resolvedIp,
         ]);
     }
 }
