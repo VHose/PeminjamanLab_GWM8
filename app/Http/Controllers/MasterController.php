@@ -7,6 +7,7 @@ use App\Models\Course;
 use App\Models\Period;
 use App\Models\Room;
 use App\Models\StudyProgram;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -61,9 +62,9 @@ class MasterController extends Controller
             }
         }
 
-        $rooms = $roomsQuery->orderBy('id')->get();
-        $courses = $coursesQuery->orderBy('id')->get();
-        $studyPrograms = $studyProgramsQuery->orderBy('id')->get();
+        $rooms = $roomsQuery->withCount(['schedules', 'scheduleSessions', 'bookingDetails'])->orderBy('id')->get();
+        $courses = $coursesQuery->withCount(['schedules'])->orderBy('id')->get();
+        $studyPrograms = $studyProgramsQuery->withCount(['courses', 'users'])->orderBy('id')->get();
         $activeStudyPrograms = StudyProgram::where('is_active', true)->orderBy('id')->get();
 
         return view('master.index', compact(
@@ -184,18 +185,25 @@ class MasterController extends Controller
         $config = $this->config($type);
         $record = $config['model']::findOrFail($id);
 
-        $record->update(['is_active' => false]);
+        $blockedReason = $this->usageReason($type, $record);
+        if ($blockedReason !== null) {
+            return redirect()->route('master.index', $type)->with('error', $blockedReason);
+        }
+
+        $recordName = $record->name;
+        $recordTable = $record->getTable();
+        $record->delete();
 
         ActivityLog::record(
             $request->user()->id,
-            'deactivate',
-            $record->getTable(),
-            (string) $record->id,
-            "Menonaktifkan master data {$config['label']}: {$record->id}.",
+            'delete',
+            $recordTable,
+            (string) $id,
+            "Menghapus permanen master data {$config['label']}: {$id} ({$recordName}).",
             $request->ip()
         );
 
-        return back()->with('success', "Data {$config['label']} berhasil dinonaktifkan.");
+        return redirect()->route('master.index', $type)->with('success', "Data {$config['label']} berhasil dihapus permanen.");
     }
 
     public function toggle(Request $request, string $type, string $id): RedirectResponse
@@ -216,7 +224,23 @@ class MasterController extends Controller
             $request->ip()
         );
 
-        return back()->with('success', "Status aktif data {$config['label']} berhasil diubah.");
+        return redirect()->route('master.index', $type)->with('success', "Status aktif data {$config['label']} berhasil diubah.");
+    }
+
+    private function usageReason(string $type, Model $record): ?string
+    {
+        return match ($type) {
+            'rooms' => ($record->schedules()->exists() || $record->scheduleSessions()->exists() || $record->bookingDetails()->exists())
+                ? 'Ruangan tidak dapat dihapus karena sudah pernah digunakan pada jadwal atau peminjaman ruangan.'
+                : null,
+            'courses' => $record->schedules()->exists()
+                ? 'Mata kuliah tidak dapat dihapus karena sudah pernah digunakan pada jadwal kelas.'
+                : null,
+            'study-programs' => ($record->courses()->exists() || $record->users()->exists())
+                ? 'Program studi tidak dapat dihapus karena masih digunakan pada data mata kuliah atau pengguna.'
+                : null,
+            default => null,
+        };
     }
 
     private function config(string $type): array

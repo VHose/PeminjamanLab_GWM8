@@ -68,7 +68,11 @@ class BookingController extends Controller
         }
 
         if ($status !== null && $status !== '') {
-            $query->where('status', (int) $status);
+            if ($status === 'done') {
+                $query->whereIn('status', [BookingStatus::APPROVED->value, BookingStatus::REJECTED->value]);
+            } else {
+                $query->where('status', (int) $status);
+            }
         }
 
         if ($search) {
@@ -197,12 +201,13 @@ class BookingController extends Controller
 
         $data = $this->validateBookingPayload($request, $isChange);
         $isInternal = $user->isInternal();
+        $bypassApproval = $user->hasRole('Staf_Lab', 'Kepala_Lab', 'Admin');
         $excludeBookingId = $parentBooking?->id;
 
         $this->validateRequestedSlots($data['slots'], $isInternal, $excludeBookingId);
 
         $validFile = $this->extractAttachment($request);
-        [$bookingStatus, $detailStatus] = $this->determineInitialStatuses($isChange, $isInternal, $data['slots']);
+        [$bookingStatus, $detailStatus] = $this->determineInitialStatuses($isChange, $isInternal, $bypassApproval, $data['slots']);
 
         // Kunci baris slot terkait di dalam transaksi untuk mencegah bentrok/race condition saat submit bersamaan
         $booking = DB::transaction(function () use ($request, $user, $data, $isChange, $parentBooking, $validFile, $bookingStatus, $detailStatus, $excludeBookingId) {
@@ -254,6 +259,11 @@ class BookingController extends Controller
                     'stored_path' => $storedPath,
                     'created_at' => now(),
                 ]);
+            }
+
+            if ($isChange && $parentBooking && $bookingStatus === BookingStatus::APPROVED) {
+                $parentBooking->update(['status' => BookingStatus::CANCELLED]);
+                $parentBooking->details()->update(['status' => BookingDetailStatus::CANCELLED]);
             }
 
             $this->recordSubmissionLog($request, $user, $booking, $data, $isChange, $parentBooking, $validFile !== null);
@@ -513,8 +523,12 @@ class BookingController extends Controller
     /**
      * @return array{0: BookingStatus, 1: BookingDetailStatus}
      */
-    private function determineInitialStatuses(bool $isChange, bool $isInternal, array $slots): array
+    private function determineInitialStatuses(bool $isChange, bool $isInternal, bool $bypassApproval, array $slots): array
     {
+        if ($bypassApproval) {
+            return [BookingStatus::APPROVED, BookingDetailStatus::APPROVED];
+        }
+
         $hasSaturdaySlot = false;
         foreach ($slots as $slot) {
             if (Carbon::parse($slot['date'])->isSaturday()) {
@@ -531,7 +545,7 @@ class BookingController extends Controller
             return [BookingStatus::PENDING_KALAB, BookingDetailStatus::PENDING];
         }
 
-        // Peminjaman internal hari Senin-Jumat langsung disetujui; hari Sabtu & visitor tetap melewati Kaprodi
+        // Peminjaman internal (Dosen/Kaprodi) hari Senin-Jumat langsung disetujui; hari Sabtu & visitor tetap melewati Kaprodi
         if ($isInternal && ! $hasSaturdaySlot) {
             return [BookingStatus::APPROVED, BookingDetailStatus::APPROVED];
         }

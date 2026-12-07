@@ -32,16 +32,23 @@ class PeriodHolidayController extends Controller
             'note' => $note,
         ]);
 
+        $affectedSessions = $period->applyHolidayToSessions($holiday->start_date, $holiday->end_date, $note);
+
         ActivityLog::record(
             $request->user()->id,
             'create',
             'period_holiday',
             "{$period->id}_{$startDate}",
-            "Menambahkan hari libur pada periode {$period->name}: {$startDate} s/d {$endDate} ({$note}).",
+            "Menambahkan hari libur pada periode {$period->name}: {$startDate} s/d {$endDate} ({$note}). {$affectedSessions} sesi kuliah diliburkan otomatis.",
             $request->ip()
         );
 
-        return back()->with('success', 'Hari libur berhasil ditambahkan.');
+        $msg = 'Hari libur berhasil ditambahkan.';
+        if ($affectedSessions > 0) {
+            $msg .= " {$affectedSessions} sesi kuliah pada rentang tanggal tersebut otomatis ditandai libur.";
+        }
+
+        return back()->with('success', $msg);
     }
 
     public function destroy(Request $request, Period $period, string $startDate): RedirectResponse
@@ -50,17 +57,28 @@ class PeriodHolidayController extends Controller
             ->whereDate('start_date', $startDate)
             ->firstOrFail();
 
+        $startCarbon = $holiday->start_date->copy();
+        $endCarbon = $holiday->end_date->copy();
+        $holidayNote = $holiday->note;
+
         $holiday->delete();
+
+        $restoredSessions = $period->restoreSessionsFromDeletedHoliday($startCarbon, $endCarbon, $holidayNote);
 
         ActivityLog::record(
             $request->user()->id,
             'delete',
             'period_holiday',
             "{$period->id}_{$startDate}",
-            "Menghapus hari libur ({$startDate}) pada periode {$period->name}.",
+            "Menghapus hari libur ({$startDate}) pada periode {$period->name}. {$restoredSessions} sesi kuliah diaktifkan kembali.",
             $request->ip()
         );
 
-        return back()->with('success', 'Hari libur berhasil dihapus.');
+        $msg = 'Hari libur berhasil dihapus.';
+        if ($restoredSessions > 0) {
+            $msg .= " {$restoredSessions} sesi kuliah pada tanggal tersebut diaktifkan kembali.";
+        }
+
+        return back()->with('success', $msg);
     }
 }

@@ -705,12 +705,17 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->assertTrue($newPeriod->is_active);
         $this->assertFalse($this->period->fresh()->is_active);
 
-        // Berikan peran Admin pada periode aktif baru agar otorisasi periode aktif terpenuhi
-        UserRole::create([
+        // Peran Admin & staf periode sebelumnya otomatis disamakan pada periode baru tanpa kehilangan akses Admin
+        $this->assertDatabaseHas('user_role', [
             'user_id' => $this->admin->id,
             'role_id' => $this->roleAdmin->id,
             'period_id' => $newPeriod->id,
         ]);
+        $this->assertDatabaseHas('user_role', [
+            'user_id' => $this->kalab->id,
+            'period_id' => $newPeriod->id,
+        ]);
+        $this->actingAs($this->admin->fresh())->get(route('admin.periods.index'))->assertOk();
 
         // Tambah hari libur valid & uji penolakan hari libur yang tumpang tindih
         $this->actingAs($this->admin)->post(route('admin.holidays.store', $newPeriod), [
@@ -1383,5 +1388,202 @@ class ComprehensiveSeniorQaTest extends TestCase
             'period_id' => $this->period->id,
         ])->assertStatus(422)
           ->assertJsonValidationErrors(['file']);
+    }
+
+    public function test_master_delete_only_when_unused_and_period_toggle_preserves_admin_access(): void
+    {
+        // 1. Master Data: tab Ruangan tanpa kolom Keterangan; item belum terpakai bisa dihapus permanen
+        $unusedRoom = Room::create(['id' => 'TST9', 'name' => 'Lab Unused 9', 'capacity' => 20, 'is_active' => true]);
+        $unusedProdi = StudyProgram::create(['id' => '91', 'name' => 'Prodi Baru', 'color_hex' => '#EEEEEE', 'is_active' => true]);
+        $usedProdi = StudyProgram::firstOrCreate(['id' => '72'], ['name' => 'Teknik Informatika', 'is_active' => true]);
+        $unusedCourse = Course::create(['id' => 'TS101', 'study_program_id' => $usedProdi->id, 'name' => 'MK Baru', 'is_active' => true]);
+        $usedCourse = Course::create(['id' => 'TS102', 'study_program_id' => $usedProdi->id, 'name' => 'MK Terpakai', 'is_active' => true]);
+
+        \App\Models\Schedule::create([
+            'period_id' => $this->period->id,
+            'course_id' => $usedCourse->id,
+            'class_code' => 'A',
+            'type' => \App\Enums\ScheduleType::THEORY,
+            'day_of_week' => 1,
+            'user_id' => $this->dosen->id,
+            'room_id' => 'ADV1',
+            'start_time' => '07:00:00',
+            'end_time' => '08:40:00',
+        ]);
+
+        $masterPage = $this->actingAs($this->admin)->get(route('master.index', 'rooms'));
+        $masterPage->assertOk()
+            ->assertDontSee('<th>Keterangan</th>', false)
+            ->assertDontSee('<th>Warna</th>', false)
+            ->assertSee('action="' . route('master.destroy', ['rooms', $unusedRoom->id]) . '"', false)
+            ->assertDontSee('action="' . route('master.destroy', ['rooms', 'ADV1']) . '"', false)
+            ->assertSee('action="' . route('master.destroy', ['courses', $unusedCourse->id]) . '"', false)
+            ->assertDontSee('action="' . route('master.destroy', ['courses', $usedCourse->id]) . '"', false)
+            ->assertSee('action="' . route('master.destroy', ['study-programs', $unusedProdi->id]) . '"', false)
+            ->assertDontSee('action="' . route('master.destroy', ['study-programs', $usedProdi->id]) . '"', false);
+
+        // Yang belum terpakai terhapus permanen dari DB
+        $this->actingAs($this->admin)->delete(route('master.destroy', ['rooms', $unusedRoom->id]))
+            ->assertRedirect(route('master.index', 'rooms'))
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('room', ['id' => $unusedRoom->id]);
+
+        $this->actingAs($this->admin)->delete(route('master.destroy', ['courses', $unusedCourse->id]))
+            ->assertRedirect(route('master.index', 'courses'))
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('course', ['id' => $unusedCourse->id]);
+
+        $this->actingAs($this->admin)->delete(route('master.destroy', ['study-programs', $unusedProdi->id]))
+            ->assertRedirect(route('master.index', 'study-programs'))
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('study_program', ['id' => $unusedProdi->id]);
+
+        // Yang sudah terpakai ditolak saat DELETE langsung
+        $this->actingAs($this->admin)->delete(route('master.destroy', ['rooms', 'ADV1']))
+            ->assertRedirect(route('master.index', 'rooms'))
+            ->assertSessionHas('error');
+        $this->assertDatabaseHas('room', ['id' => 'ADV1']);
+
+        $this->actingAs($this->admin)->delete(route('master.destroy', ['courses', $usedCourse->id]))
+            ->assertRedirect(route('master.index', 'courses'))
+            ->assertSessionHas('error');
+        $this->assertDatabaseHas('course', ['id' => $usedCourse->id]);
+
+        // 2. Periode Semester: tidak boleh menonaktifkan satu-satunya periode aktif
+        $this->actingAs($this->admin)->delete(route('admin.periods.destroy', $this->period))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+        $this->assertTrue($this->period->fresh()->is_active);
+
+        // Mengaktifkan periode baru yang hanya punya dosen (belum ada Admin/Kalab) otomatis menyamakan peran awal
+        $otherPeriod = Period::create([
+            'name' => '2026/2027 Pendek',
+            'start_date' => '2027-07-05',
+            'end_date' => '2027-08-27',
+            'uts_start' => '2027-07-26',
+            'uts_end' => '2027-07-30',
+            'uas_start' => '2027-08-23',
+            'uas_end' => '2027-08-27',
+            'is_active' => false,
+        ]);
+        UserRole::create([
+            'user_id' => $this->dosen->id,
+            'role_id' => $this->roleDosen->id,
+            'period_id' => $otherPeriod->id,
+        ]);
+
+        $this->actingAs($this->admin)->post(route('admin.periods.toggle', $otherPeriod))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertTrue($otherPeriod->fresh()->is_active);
+        $this->assertDatabaseHas('user_role', [
+            'user_id' => $this->admin->id,
+            'role_id' => $this->roleAdmin->id,
+            'period_id' => $otherPeriod->id,
+        ]);
+        $this->assertDatabaseHas('user_role', [
+            'user_id' => $this->kalab->id,
+            'period_id' => $otherPeriod->id,
+        ]);
+
+        // Akses Admin tetap aman dan halaman periode tetap bisa diakses (serta tombol Aktifkan tersedia pada periode nonaktif)
+        $this->actingAs($this->admin->fresh())->get(route('admin.periods.index'))
+            ->assertOk()
+            ->assertSee('title="Aktifkan"', false);
+    }
+
+    public function test_booking_history_shows_selesai_and_staff_books_without_approval(): void
+    {
+        $this->assertSame('Selesai', BookingStatus::APPROVED->label());
+        $this->assertSame('Selesai', BookingStatus::REJECTED->label());
+        $this->assertSame('Disetujui', BookingDetailStatus::APPROVED->label());
+        $this->assertSame('Ditolak', BookingDetailStatus::REJECTED->label());
+
+        $weekday = $this->nextValidBookingDate(4);
+        $saturday = now()->addDays(2)->next(\Carbon\Carbon::SATURDAY)->toDateString();
+
+        // 1. Staf_Lab meminjam langsung (termasuk hari Sabtu) tanpa perlu approval Kaprodi/Kalab
+        $this->actingAs($this->staff)->post(route('bookings.store'), [
+            'pic_name' => 'Staf Langsung',
+            'pic_phone' => '081234567890',
+            'purpose' => 'Maintenance Akhir Pekan',
+            'slots' => [
+                ['room_id' => 'ADV1', 'date' => $saturday, 'start' => '09:00', 'end' => '12:00'],
+            ],
+        ])->assertRedirect();
+
+        $staffBooking = Booking::where('purpose', 'Maintenance Akhir Pekan')->firstOrFail();
+        $this->assertSame(BookingStatus::APPROVED, $staffBooking->status);
+        $this->assertSame(BookingDetailStatus::APPROVED, $staffBooking->details()->firstOrFail()->status);
+
+        // Staf_Lab ubah jadwal (reschedule) juga langsung disetujui & membatalkan booking lama
+        $newWeekday = $this->nextValidBookingDate(6);
+        $this->actingAs($this->staff)->post(route('bookings.store'), [
+            'type' => 'change',
+            'parent_booking_id' => $staffBooking->id,
+            'notes' => 'Geser waktu maintenance',
+            'slots' => [
+                ['room_id' => 'PROG1', 'date' => $newWeekday, 'start' => '13:00', 'end' => '15:00'],
+            ],
+        ])->assertRedirect();
+
+        $rescheduledStaffBooking = Booking::where('parent_booking_id', $staffBooking->id)->firstOrFail();
+        $this->assertSame(BookingStatus::APPROVED, $rescheduledStaffBooking->status);
+        $this->assertSame(BookingStatus::CANCELLED, $staffBooking->fresh()->status);
+
+        // 2. Riwayat Peminjaman hanya menampilkan status "Selesai" (tanpa "Disetujui" / "Ditolak"),
+        //    sedangkan pada Detail tabel ruangan tetap menampilkan "Disetujui" dan "Ditolak" per ruangan
+        $partialBooking = Booking::create([
+            'user_id' => $this->visitor->id,
+            'pic_name' => 'Visitor Parsial',
+            'pic_phone' => '081234567899',
+            'purpose' => 'Uji Status Selesai Parsial',
+            'status' => BookingStatus::APPROVED,
+        ]);
+        $partialBooking->details()->create([
+            'room_id' => 'ADV1',
+            'booking_date' => $weekday,
+            'start_time' => '08:00:00',
+            'end_time' => '10:00:00',
+            'status' => BookingDetailStatus::APPROVED,
+        ]);
+        $partialBooking->details()->create([
+            'room_id' => 'PROG1',
+            'booking_date' => $weekday,
+            'start_time' => '10:00:00',
+            'end_time' => '12:00:00',
+            'status' => BookingDetailStatus::REJECTED,
+        ]);
+
+        $rejectedBooking = Booking::create([
+            'user_id' => $this->visitor->id,
+            'pic_name' => 'Visitor Ditolak',
+            'pic_phone' => '081234567888',
+            'purpose' => 'Uji Status Selesai Ditolak',
+            'status' => BookingStatus::REJECTED,
+        ]);
+        $rejectedBooking->details()->create([
+            'room_id' => 'ADV1',
+            'booking_date' => $weekday,
+            'start_time' => '14:00:00',
+            'end_time' => '16:00:00',
+            'status' => BookingDetailStatus::REJECTED,
+        ]);
+
+        $indexResp = $this->actingAs($this->admin)->get(route('bookings.index'));
+        $indexResp->assertOk()
+            ->assertSee('value="done">Selesai</option>', false)
+            ->assertSee('<span class="badge text-bg-success">Selesai</span>', false)
+            ->assertDontSee('<option value="2">Disetujui</option>', false)
+            ->assertDontSee('<option value="3">Ditolak</option>', false)
+            ->assertDontSee('<span class="badge text-bg-success">Disetujui</span>', false)
+            ->assertDontSee('<span class="badge text-bg-danger">Ditolak</span>', false);
+
+        $detailResp = $this->actingAs($this->admin)->get(route('bookings.show', $partialBooking));
+        $detailResp->assertOk()
+            ->assertSee('<span class="badge text-bg-success fs-6">Selesai</span>', false)
+            ->assertSee('<span class="badge bg-success">Disetujui</span>', false)
+            ->assertSee('<span class="badge bg-danger">Ditolak</span>', false);
     }
 }

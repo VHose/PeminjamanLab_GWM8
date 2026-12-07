@@ -151,9 +151,23 @@ class User extends Authenticatable implements MustVerifyEmail
         $cacheKey = $targetPeriodId === null ? 'all' : (string) $targetPeriodId;
 
         if (! array_key_exists($cacheKey, $this->cachedRoleNamesByPeriod)) {
-            $this->cachedRoleNamesByPeriod[$cacheKey] = $this->activeRoles($targetPeriodId)
+            $names = $this->activeRoles($targetPeriodId)
                 ->pluck('role.name')
                 ->all();
+
+            // Safety net: jika periode aktif belum memiliki akun Admin sama sekali di user_role,
+            // pemegang role Admin aktif tetap mempertahankan akses Admin agar tidak terkunci dari panel admin.
+            if ($targetPeriodId !== null && $this->is_active && ! in_array('Admin', $names, true)) {
+                $activePeriodHasAdmin = UserRole::where('period_id', $targetPeriodId)
+                    ->whereHas('role', fn ($r) => $r->where('name', 'Admin'))
+                    ->exists();
+
+                if (! $activePeriodHasAdmin && $this->roles()->where('role.name', 'Admin')->exists()) {
+                    $names[] = 'Admin';
+                }
+            }
+
+            $this->cachedRoleNamesByPeriod[$cacheKey] = $names;
         }
 
         return $this->cachedRoleNamesByPeriod[$cacheKey];

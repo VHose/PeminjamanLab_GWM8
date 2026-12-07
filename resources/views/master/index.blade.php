@@ -52,7 +52,6 @@
                                 <th>Kode</th>
                                 <th>Nama Ruangan</th>
                                 <th>Kapasitas</th>
-                                <th>Keterangan</th>
                                 <th>Status</th>
                                 <th class="text-end" style="width: 140px;">Aksi</th>
                             </tr>
@@ -63,7 +62,6 @@
                                     <td><span class="fw-semibold">{{ $room->id }}</span></td>
                                     <td>{{ $room->name }}</td>
                                     <td data-order="{{ (int) $room->capacity }}">{{ (int) $room->capacity }} orang</td>
-                                    <td class="text-muted small">{{ $room->notes ?: '-' }}</td>
                                     <td>
                                         <span class="badge {{ $room->is_active ? 'bg-success' : 'bg-secondary' }}">
                                             {{ $room->is_active ? 'Aktif' : 'Nonaktif' }}
@@ -74,6 +72,7 @@
                                             'rowType' => 'rooms',
                                             'label' => $configs['rooms']['label'],
                                             'item' => $room,
+                                            'canDelete' => ((int) $room->schedules_count + (int) $room->schedule_sessions_count + (int) $room->booking_details_count) === 0,
                                         ])
                                     </td>
                                 </tr>
@@ -148,6 +147,7 @@
                                             'rowType' => 'courses',
                                             'label' => $configs['courses']['label'],
                                             'item' => $course,
+                                            'canDelete' => (int) $course->schedules_count === 0,
                                         ])
                                     </td>
                                 </tr>
@@ -188,6 +188,7 @@
                                             'rowType' => 'study-programs',
                                             'label' => $configs['study-programs']['label'],
                                             'item' => $studyProgram,
+                                            'canDelete' => ((int) $studyProgram->courses_count + (int) $studyProgram->users_count) === 0,
                                         ])
                                     </td>
                                 </tr>
@@ -210,7 +211,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     var roomsTable = $('#masterRoomsTable').DataTable({
         order: [[0, 'asc']],
-        columnDefs: [{ orderable: false, targets: [3, 4, 5] }]
+        columnDefs: [{ orderable: false, targets: [3, 4] }]
     });
 
     $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {

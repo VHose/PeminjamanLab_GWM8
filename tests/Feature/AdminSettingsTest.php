@@ -111,6 +111,12 @@ class AdminSettingsTest extends TestCase
 
         $response->assertStatus(200);
         $response->assertSee('Periode Semester');
+        $response->assertDontSee('Regenerate Sesi');
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.holidays.index', $this->period))
+            ->assertOk()
+            ->assertDontSee('Sinkronkan ke Sesi Kuliah');
     }
 
     public function test_period_validation_must_be_monday_and_exam_ordering(): void
@@ -217,14 +223,17 @@ class AdminSettingsTest extends TestCase
             'end_time' => '08:40:00',
         ]);
 
-        // 1. Trigger generate sesi
-        $this->actingAs($this->admin)
-            ->post(route('admin.periods.regenerate', $this->period))
-            ->assertSessionHas('success');
+        // 1. Trigger generate sesi internal (saat import / tambah kelas)
+        $firstRun = $this->period->generateScheduleSessions();
+        $this->assertGreaterThan(0, $firstRun['created']);
 
         $sessionW1 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $this->assertNotNull($sessionW1);
         $this->assertTrue($sessionW1->is_active);
+
+        $sessionW2 = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 2)->first();
+        $this->assertNotNull($sessionW2);
+        $this->assertTrue($sessionW2->is_active);
 
         // 2. Staf melakukan edit manual pada sesi pertemuan 1 (misal dinonaktifkan dan diberi catatan)
         $sessionW1->update([
@@ -233,16 +242,56 @@ class AdminSettingsTest extends TestCase
             'room_id' => 'DB',
         ]);
 
-        // 3. Trigger regenerate kembali
-        $this->actingAs($this->admin)
-            ->post(route('admin.periods.regenerate', $this->period))
-            ->assertSessionHas('success');
+        // 3. Generate ulang internal tidak menimpa perubahan manual
+        $this->period->generateScheduleSessions();
 
         // Pastikan perubahan manual TIDAK tertimpa!
         $sessionW1Refreshed = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 1)->first();
         $this->assertFalse($sessionW1Refreshed->is_active);
         $this->assertSame('Dosen izin sakit, kelas ditiadakan', $sessionW1Refreshed->note);
         $this->assertSame('DB', $sessionW1Refreshed->room_id);
+
+        // 4. Tambah hari libur pada tanggal pertemuan 2 -> sesi W2 otomatis libur, manual W1 tidak berubah
+        $w2Date = $sessionW2->session_date->toDateString();
+        $this->actingAs($this->admin)
+            ->post(route('admin.holidays.store', $this->period), [
+                'period_id' => $this->period->id,
+                'start_date' => $w2Date,
+                'end_date' => $w2Date,
+                'note' => 'Libur Dies Natalis',
+            ])
+            ->assertSessionHas('success');
+
+        $sessionW2Holiday = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 2)->first();
+        $this->assertFalse($sessionW2Holiday->is_active);
+        $this->assertSame('Libur Dies Natalis', $sessionW2Holiday->note);
+        $this->assertSame('Dosen izin sakit, kelas ditiadakan', $sessionW1Refreshed->fresh()->note);
+
+        // Pada kalender utama (/), hari libur tidak menampilkan jadwal kuliahnya sama sekali (bersih), hanya badge Libur
+        $holidayGridResp = $this->actingAs($this->admin)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 2,
+            'day' => 1,
+        ]));
+        $holidayGridResp->assertOk()
+            ->assertSee('Libur: Libur Dies Natalis')
+            ->assertDontSee('Logika Informatika');
+
+        // 5. Hapus hari libur tersebut -> sesi W2 otomatis aktif kembali dan muncul lagi di grid, W1 tetap nonaktif manual
+        $this->actingAs($this->admin)
+            ->delete(route('admin.holidays.destroy', [$this->period, $w2Date]))
+            ->assertSessionHas('success');
+
+        $sessionW2Restored = ScheduleSession::where('schedule_id', $schedule->id)->where('week_no', 2)->first();
+        $this->assertTrue($sessionW2Restored->is_active);
+        $this->assertNull($sessionW2Restored->note);
+        $this->assertFalse($sessionW1Refreshed->fresh()->is_active);
+
+        $this->actingAs($this->admin)->get(route('home', [
+            'period_id' => $this->period->id,
+            'week' => 2,
+            'day' => 1,
+        ]))->assertOk()->assertSee('Logika Informatika');
     }
 
     public function test_user_can_change_password(): void

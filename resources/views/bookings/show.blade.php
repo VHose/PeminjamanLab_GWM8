@@ -30,14 +30,12 @@
                     @php
                         $statusVal = $booking->status instanceof \App\Enums\BookingStatus ? $booking->status->value : (int) $booking->status;
                     @endphp
-                    @if($statusVal === 2)
-                        <span class="badge text-bg-success fs-6">Disetujui</span>
+                    @if(in_array($statusVal, [2, 3], true))
+                        <span class="badge text-bg-success fs-6">Selesai</span>
                     @elseif($statusVal === 0)
                         <span class="badge text-bg-warning fs-6">Menunggu Kaprodi</span>
                     @elseif($statusVal === 1)
                         <span class="badge text-bg-primary fs-6">Menunggu Kalab</span>
-                    @elseif($statusVal === 3)
-                        <span class="badge text-bg-danger fs-6">Ditolak</span>
                     @else
                         <span class="badge text-bg-secondary fs-6">{{ $booking->status_label }}</span>
                     @endif

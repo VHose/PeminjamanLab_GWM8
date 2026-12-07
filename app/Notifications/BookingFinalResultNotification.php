@@ -26,10 +26,9 @@ class BookingFinalResultNotification extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         $statusText = match ($this->booking->status) {
-            BookingStatus::APPROVED => 'Disetujui',
-            BookingStatus::REJECTED => 'Ditolak',
+            BookingStatus::APPROVED, BookingStatus::REJECTED => 'Selesai',
             BookingStatus::CANCELLED => 'Dibatalkan',
-            default => $this->booking->status?->label() ?? 'Selesai Diproses',
+            default => $this->booking->status?->label() ?? 'Selesai',
         };
 
         $message = (new MailMessage)

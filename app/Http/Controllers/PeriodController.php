@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\Period;
+use App\Models\Role;
+use App\Models\UserRole;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,26 +31,35 @@ class PeriodController extends Controller
     {
         $data = $this->validatePeriodData($request);
         $isActive = $request->boolean('is_active');
+        $sourcePeriodId = $this->findRoleSourcePeriodId();
+        $copiedRoles = 0;
 
-        DB::transaction(function () use ($data, $isActive, $request) {
+        DB::transaction(function () use ($data, $isActive, $request, $sourcePeriodId, &$copiedRoles) {
             if ($isActive) {
                 Period::where('is_active', true)->update(['is_active' => false]);
             }
 
             $period = Period::create($data + ['is_active' => $isActive]);
+            $copiedRoles = $this->syncInitialRolesFromSource($period, $sourcePeriodId, $request->user()->id);
 
             ActivityLog::record(
                 $request->user()->id,
                 'create',
                 'period',
                 $period->id,
-                "Menambahkan periode baru: {$period->name}.",
+                "Menambahkan periode baru: {$period->name} (menyalin {$copiedRoles} penugasan peran awal).",
                 $request->ip()
             );
         });
+        Period::flushActiveCache();
+
+        $msg = 'Periode semester berhasil ditambahkan.';
+        if ($copiedRoles > 0) {
+            $msg .= " {$copiedRoles} peran pengguna awal telah disamakan dari periode sebelumnya.";
+        }
 
         return redirect()->route('admin.periods.index')
-            ->with('success', 'Periode semester berhasil ditambahkan.');
+            ->with('success', $msg);
     }
 
     public function edit(Period $period): View
@@ -61,34 +72,68 @@ class PeriodController extends Controller
         $data = $this->validatePeriodData($request, $period);
         $isActive = $request->boolean('is_active');
 
-        DB::transaction(function () use ($period, $data, $isActive, $request) {
-            if ($isActive && ! $period->is_active) {
+        if ($period->is_active && ! $isActive) {
+            $otherActiveExists = Period::where('is_active', true)->where('id', '!=', $period->id)->exists();
+            if (! $otherActiveExists) {
+                return back()->withInput()->with('error', 'Tidak dapat menonaktifkan satu-satunya periode aktif. Aktifkan periode lain untuk memindahkan status aktif.');
+            }
+        }
+
+        $sourcePeriodId = $this->findRoleSourcePeriodId($period->id);
+        $copiedRoles = 0;
+
+        DB::transaction(function () use ($period, $data, $isActive, $request, $sourcePeriodId, &$copiedRoles) {
+            $wasActive = (bool) $period->is_active;
+
+            if ($isActive && ! $wasActive) {
                 Period::where('id', '!=', $period->id)->update(['is_active' => false]);
             }
 
             $period->update($data + ['is_active' => $isActive]);
+            $period->generateScheduleSessions();
+
+            if ($isActive) {
+                $copiedRoles = $this->syncMissingRolesWhenActivating($period, $sourcePeriodId, $request->user()->id);
+            }
 
             ActivityLog::record(
                 $request->user()->id,
                 'update',
                 'period',
                 $period->id,
-                "Memperbarui periode: {$period->name}.",
+                "Memperbarui periode: {$period->name}." . ($copiedRoles > 0 ? " Menyalin {$copiedRoles} peran awal." : ''),
                 $request->ip()
             );
         });
+        Period::flushActiveCache();
+
+        $msg = 'Periode semester berhasil diperbarui.';
+        if ($copiedRoles > 0) {
+            $msg .= " {$copiedRoles} peran pengguna awal disamakan otomatis dari periode sebelumnya.";
+        }
 
         return redirect()->route('admin.periods.index')
-            ->with('success', 'Periode semester berhasil diperbarui.');
+            ->with('success', $msg);
     }
 
     public function toggleActive(Request $request, Period $period): RedirectResponse
     {
-        DB::transaction(function () use ($period, $request) {
+        if ($period->is_active) {
+            $otherActiveExists = Period::where('is_active', true)->where('id', '!=', $period->id)->exists();
+            if (! $otherActiveExists) {
+                return back()->with('error', 'Tidak dapat menonaktifkan satu-satunya periode aktif. Klik Aktifkan pada periode lain untuk berpindah periode.');
+            }
+        }
+
+        $sourcePeriodId = $this->findRoleSourcePeriodId($period->id);
+        $copiedRoles = 0;
+
+        DB::transaction(function () use ($period, $request, $sourcePeriodId, &$copiedRoles) {
             if (! $period->is_active) {
                 Period::where('id', '!=', $period->id)->update(['is_active' => false]);
                 $period->update(['is_active' => true]);
-                $actionNote = "Mengaktifkan periode: {$period->name}.";
+                $copiedRoles = $this->syncMissingRolesWhenActivating($period, $sourcePeriodId, $request->user()->id);
+                $actionNote = "Mengaktifkan periode: {$period->name}." . ($copiedRoles > 0 ? " Menyalin {$copiedRoles} peran awal." : '');
             } else {
                 $period->update(['is_active' => false]);
                 $actionNote = "Menonaktifkan periode: {$period->name}.";
@@ -105,12 +150,23 @@ class PeriodController extends Controller
         });
         Period::flushActiveCache();
 
-        return back()->with('success', 'Status aktif periode berhasil diperbarui.');
+        $msg = 'Status aktif periode berhasil diperbarui.';
+        if ($copiedRoles > 0) {
+            $msg .= " {$copiedRoles} peran pengguna awal disamakan otomatis dari periode sebelumnya.";
+        }
+
+        return back()->with('success', $msg);
     }
 
     public function destroy(Request $request, Period $period): RedirectResponse
     {
+        $otherActiveExists = Period::where('is_active', true)->where('id', '!=', $period->id)->exists();
+        if (! $otherActiveExists) {
+            return back()->with('error', 'Tidak dapat menonaktifkan satu-satunya periode aktif. Klik Aktifkan pada periode lain untuk memindahkan status aktif.');
+        }
+
         $period->update(['is_active' => false]);
+        Period::flushActiveCache();
 
         ActivityLog::record(
             $request->user()->id,
@@ -122,22 +178,6 @@ class PeriodController extends Controller
         );
 
         return back()->with('success', "Periode {$period->name} dinonaktifkan.");
-    }
-
-    public function regenerateSessions(Request $request, Period $period): RedirectResponse
-    {
-        $result = $period->generateScheduleSessions();
-
-        ActivityLog::record(
-            $request->user()->id,
-            'regenerate',
-            'schedule_session',
-            $period->id,
-            "Regenerate jadwal pertemuan periode {$period->name}: {$result['created']} sesi dibuat, {$result['skipped']} sesi dilewati/dipertahankan.",
-            $request->ip()
-        );
-
-        return back()->with('success', "Generate pertemuan jadwal selesai: {$result['created']} sesi baru ditambahkan, {$result['skipped']} sesi yang sudah ada dipertahankan.");
     }
 
     private function validatePeriodData(Request $request, ?Period $period = null): array
@@ -193,5 +233,83 @@ class PeriodController extends Controller
         }
 
         return $validated;
+    }
+
+    private function findRoleSourcePeriodId(?int $excludePeriodId = null): ?int
+    {
+        $activeWithRoles = Period::where('is_active', true)
+            ->when($excludePeriodId !== null, fn ($q) => $q->where('id', '!=', $excludePeriodId))
+            ->whereHas('userRoles')
+            ->value('id');
+
+        if ($activeWithRoles !== null) {
+            return (int) $activeWithRoles;
+        }
+
+        $latestAdminPeriod = UserRole::query()
+            ->whereNotNull('period_id')
+            ->when($excludePeriodId !== null, fn ($q) => $q->where('period_id', '!=', $excludePeriodId))
+            ->whereHas('role', fn ($r) => $r->where('name', 'Admin'))
+            ->orderByDesc('period_id')
+            ->value('period_id');
+
+        if ($latestAdminPeriod !== null) {
+            return (int) $latestAdminPeriod;
+        }
+
+        $latestAnyPeriod = UserRole::query()
+            ->whereNotNull('period_id')
+            ->when($excludePeriodId !== null, fn ($q) => $q->where('period_id', '!=', $excludePeriodId))
+            ->orderByDesc('period_id')
+            ->value('period_id');
+
+        return $latestAnyPeriod !== null ? (int) $latestAnyPeriod : null;
+    }
+
+    private function syncMissingRolesWhenActivating(Period $targetPeriod, ?int $sourcePeriodId, string $actingUserId): int
+    {
+        $hasAdminInTarget = UserRole::where('period_id', $targetPeriod->id)
+            ->whereHas('role', fn ($r) => $r->where('name', 'Admin'))
+            ->exists();
+
+        if ($hasAdminInTarget) {
+            return 0;
+        }
+
+        return $this->syncInitialRolesFromSource($targetPeriod, $sourcePeriodId, $actingUserId);
+    }
+
+    private function syncInitialRolesFromSource(Period $targetPeriod, ?int $sourcePeriodId, string $actingUserId): int
+    {
+        $copied = 0;
+
+        if ($sourcePeriodId !== null && $sourcePeriodId !== (int) $targetPeriod->id) {
+            $sourceRoles = UserRole::where('period_id', $sourcePeriodId)->get();
+            foreach ($sourceRoles as $sr) {
+                $created = UserRole::firstOrCreate([
+                    'user_id' => $sr->user_id,
+                    'role_id' => $sr->role_id,
+                    'period_id' => $targetPeriod->id,
+                ]);
+                if ($created->wasRecentlyCreated) {
+                    $copied++;
+                }
+            }
+        }
+
+        // Pastikan Admin yang membuat/mengaktifkan periode tidak kehilangan akses Admin pada periode tersebut
+        $adminRoleId = Role::where('name', 'Admin')->value('id');
+        if ($adminRoleId) {
+            $createdAdmin = UserRole::firstOrCreate([
+                'user_id' => $actingUserId,
+                'role_id' => $adminRoleId,
+                'period_id' => $targetPeriod->id,
+            ]);
+            if ($createdAdmin->wasRecentlyCreated) {
+                $copied++;
+            }
+        }
+
+        return $copied;
     }
 }

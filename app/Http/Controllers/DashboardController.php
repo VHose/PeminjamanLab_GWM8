@@ -69,9 +69,23 @@ class DashboardController extends Controller
         $checkInitialDay = ($period && $selectedWeek && $day >= 1 && $day <= 6);
         $selectedPeriodInt = $period ? (int) $period->id : 0;
 
+        $holidayDatesByPeriod = [];
+        foreach ($allPeriods as $p) {
+            $holidayDatesByPeriod[$p->id] = [];
+            foreach ($p->holidays as $h) {
+                $cur = $h->start_date->copy()->startOfDay();
+                $end = $h->end_date->copy()->startOfDay();
+                while ($cur->lte($end)) {
+                    $holidayDatesByPeriod[$p->id][$cur->toDateString()] = true;
+                    $cur->addDay();
+                }
+            }
+        }
+
         [$schedulesMap, $frontendSessions, $initialDaySessions] = $this->loadScheduleCollections(
             $allPeriods,
             $kuliahWeekByMeeting,
+            $holidayDatesByPeriod,
             $canSeeInactiveSessions,
             $isInternal,
             $isAdminOrLabStaff,
@@ -249,6 +263,7 @@ class DashboardController extends Controller
     private function loadScheduleCollections(
         $allPeriods,
         array $kuliahWeekByMeeting,
+        array $holidayDatesByPeriod,
         bool $canSeeInactiveSessions,
         bool $isInternal,
         bool $isAdminOrLabStaff,
@@ -351,6 +366,11 @@ class DashboardController extends Controller
             $curDateStr = substr((string) $s->session_date, 0, 10);
             $defaultDateStr = $kuliahWeekByMeeting[$pId][$wNo]['days'][$dayIdx]['date'] ?? $curDateStr;
             $isActiveBool = (bool) $s->is_active;
+
+            // Saat tanggal termasuk Hari Libur Akademik (period_holiday), jadwal kuliah tidak ditampilkan di grid
+            if (! $isActiveBool && isset($holidayDatesByPeriod[$pId][$curDateStr])) {
+                continue;
+            }
 
             $effRoom = ($s->room_id !== null && $s->room_id !== '') ? $s->room_id : $sc->room_id;
             $effStart = substr(($s->start_time ?: $sc->start_time), 0, 5);

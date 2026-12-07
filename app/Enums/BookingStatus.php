@@ -19,8 +19,8 @@ enum BookingStatus: int
         return match ($this) {
             self::PENDING_PRODI => 'Menunggu Kaprodi',
             self::PENDING_LAB => 'Menunggu Kalab',
-            self::APPROVED => 'Disetujui',
-            self::REJECTED => 'Ditolak',
+            self::APPROVED => 'Selesai',
+            self::REJECTED => 'Selesai',
             self::CANCELLED => 'Dibatalkan',
             self::CHANGE_REQUESTED => 'Perubahan Diajukan',
         };

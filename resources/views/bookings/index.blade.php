@@ -72,8 +72,7 @@
                     <option value="">Semua Status</option>
                     <option value="0">Menunggu Kaprodi</option>
                     <option value="1">Menunggu Kalab</option>
-                    <option value="2">Disetujui</option>
-                    <option value="3">Ditolak</option>
+                    <option value="done">Selesai</option>
                     <option value="4">Dibatalkan</option>
                 </select>
             </div>
@@ -148,14 +147,12 @@
                                 @endif
                             </td>
                             <td class="text-start text-nowrap">
-                                @if($statusVal === 2)
-                                    <span class="badge text-bg-success">Disetujui</span>
+                                @if(in_array($statusVal, [2, 3], true))
+                                    <span class="badge text-bg-success">Selesai</span>
                                 @elseif($statusVal === 0)
                                     <span class="badge text-bg-warning">Menunggu Kaprodi</span>
                                 @elseif($statusVal === 1)
                                     <span class="badge text-bg-primary">Menunggu Kalab</span>
-                                @elseif($statusVal === 3)
-                                    <span class="badge text-bg-danger">Ditolak</span>
                                 @else
                                     <span class="badge text-bg-secondary">Dibatalkan</span>
                                 @endif
@@ -225,7 +222,11 @@ $(document).ready(function() {
 
         if (statusVal !== '') {
             const rowStatus = rowNode.getAttribute('data-status') || '';
-            if (rowStatus !== statusVal) return false;
+            if (statusVal === 'done') {
+                if (rowStatus !== '2' && rowStatus !== '3') return false;
+            } else if (rowStatus !== statusVal) {
+                return false;
+            }
         }
 
         return true;

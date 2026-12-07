@@ -373,7 +373,7 @@
                     lengthMenu: "Tampilkan _MENU_ data",
                     info: "Menampilkan _START_ sampai _END_ dari _TOTAL_ data",
                     infoEmpty: "Menampilkan 0 data",
-                    infoFiltered: "(disaring dari _MAX_ total data)",
+                    infoFiltered: "(dari _MAX_ total data)",
                     zeroRecords: "Tidak ada data yang cocok",
                     emptyTable: "Tidak ada data di tabel",
                     paginate: {

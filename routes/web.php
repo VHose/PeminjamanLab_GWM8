@@ -134,7 +134,6 @@ Route::middleware('auth')->group(function () {
         Route::put('/periods/{period}', [PeriodController::class, 'update'])->name('admin.periods.update');
         Route::post('/periods/{period}/toggle', [PeriodController::class, 'toggleActive'])->name('admin.periods.toggle');
         Route::delete('/periods/{period}', [PeriodController::class, 'destroy'])->name('admin.periods.destroy');
-        Route::post('/periods/{period}/regenerate', [PeriodController::class, 'regenerateSessions'])->name('admin.periods.regenerate');
 
         // Hari Libur Periode
         Route::get('/periods/{period}/holidays', [PeriodHolidayController::class, 'index'])->name('admin.holidays.index');

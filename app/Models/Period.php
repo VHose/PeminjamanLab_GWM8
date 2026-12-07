@@ -98,7 +98,7 @@ class Period extends Model
     public function weekCalendar(): array
     {
         $holidays = [];
-        foreach ($this->holidays as $holiday) {
+        foreach ($this->holidays()->get() as $holiday) {
             $holidays[] = [
                 'start_date' => $holiday->start_date->toDateString(),
                 'end_date' => $holiday->end_date->toDateString(),
@@ -409,6 +409,95 @@ class Period extends Model
             'created' => $createdCount,
             'skipped' => $skippedCount,
         ];
+    }
+
+    /**
+     * Peta tanggal libur akademik periode ('YYYY-MM-DD' => catatan libur).
+     *
+     * @return array<string, string>
+     */
+    public function holidayNotesByDate(): array
+    {
+        $notes = [];
+        foreach ($this->holidays()->get() as $holiday) {
+            $cur = $holiday->start_date->copy()->startOfDay();
+            $end = $holiday->end_date->copy()->startOfDay();
+            $label = ($holiday->note !== null && trim($holiday->note) !== '') ? trim($holiday->note) : 'Libur';
+
+            while ($cur->lte($end)) {
+                $notes[$cur->toDateString()] = $label;
+                $cur->addDay();
+            }
+        }
+
+        return $notes;
+    }
+
+    /**
+     * Menandai sesi pertemuan aktif pada rentang libur menjadi nonaktif tanpa menimpa override/nonaktif manual.
+     */
+    public function applyHolidayToSessions(CarbonInterface $startDate, CarbonInterface $endDate, ?string $note): int
+    {
+        $scheduleIds = Schedule::where('period_id', $this->id)->pluck('id')->all();
+        if (empty($scheduleIds)) {
+            return 0;
+        }
+
+        $holidayNote = ($note !== null && trim($note) !== '') ? trim($note) : 'Libur';
+
+        return ScheduleSession::whereIn('schedule_id', $scheduleIds)
+            ->whereBetween('session_date', [$startDate->toDateString(), $endDate->toDateString()])
+            ->where('is_active', true)
+            ->update([
+                'is_active' => false,
+                'note' => $holidayNote,
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * Mengaktifkan kembali sesi yang sebelumnya nonaktif khusus karena hari libur yang dihapus.
+     */
+    public function restoreSessionsFromDeletedHoliday(CarbonInterface $startDate, CarbonInterface $endDate, ?string $holidayNote): int
+    {
+        $scheduleIds = Schedule::where('period_id', $this->id)->pluck('id')->all();
+        if (empty($scheduleIds)) {
+            return 0;
+        }
+
+        $targetNote = ($holidayNote !== null && trim($holidayNote) !== '') ? trim($holidayNote) : 'Libur';
+        $remainingHolidays = $this->holidayNotesByDate();
+
+        $candidates = ScheduleSession::with('schedule')
+            ->whereIn('schedule_id', $scheduleIds)
+            ->whereBetween('session_date', [$startDate->toDateString(), $endDate->toDateString()])
+            ->where('is_active', false)
+            ->where('note', $targetNote)
+            ->get();
+
+        $restored = 0;
+        foreach ($candidates as $sess) {
+            if ($sess->schedule && $sess->schedule->isDeactivated()) {
+                continue;
+            }
+
+            $dateStr = $sess->session_date->toDateString();
+            if (isset($remainingHolidays[$dateStr])) {
+                continue;
+            }
+
+            if ($sess->findConflict() !== null) {
+                continue;
+            }
+
+            $sess->update([
+                'is_active' => true,
+                'note' => null,
+            ]);
+            $restored++;
+        }
+
+        return $restored;
     }
 
     private static function findHolidayNote(CarbonInterface $date, array $normalizedHolidays): ?string
