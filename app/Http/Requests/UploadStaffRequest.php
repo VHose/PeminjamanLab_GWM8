@@ -19,17 +19,18 @@ class UploadStaffRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'period_id' => ['required', 'exists:period,id'],
-            'staff_file' => ['nullable', 'file', 'mimes:csv,txt', 'max:2048'],
+            'start_date' => ['required', 'date'],
+            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
+            'staff_file' => ['nullable', 'file', 'mimes:csv,txt,xlsx,xls', 'max:2048'],
             'staff_text' => ['nullable', 'string'],
         ];
     }
 
     public function withValidator($validator): void
     {
-        $validator->after(function ($v) {
-            if (!$this->hasFile('staff_file') && empty(trim($this->input('staff_text', '')))) {
-                $v->errors()->add('staff_file', 'Silakan unggah berkas CSV atau tempel teks daftar staf.');
+        $validator->after(function ($v): void {
+            if (! $this->hasFile('staff_file') && empty(trim((string) $this->input('staff_text', '')))) {
+                $v->errors()->add('staff_file', 'Silakan unggah berkas CSV/XLSX atau tempel teks daftar staf.');
             }
         });
     }
@@ -37,8 +38,10 @@ class UploadStaffRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'period_id.required' => 'Periode semester wajib dipilih.',
-            'staff_file.mimes' => 'Berkas harus berupa file CSV atau TXT.',
+            'start_date.required' => 'Tanggal mulai berlaku wajib diisi.',
+            'end_date.required' => 'Tanggal selesai berlaku wajib diisi.',
+            'end_date.after_or_equal' => 'Tanggal selesai berlaku tidak boleh lebih awal dari tanggal mulai.',
+            'staff_file.mimes' => 'Berkas harus berupa file CSV, TXT, XLS, atau XLSX.',
         ];
     }
 }

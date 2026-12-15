@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Constants\BookingType;
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
 use App\Models\ActivityLog;
@@ -239,10 +238,8 @@ class ApprovalController extends Controller
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedBooking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
 
-            $excludeId = $lockedBooking->rescheduleParentId();
-
             foreach ($toApprove as $dt) {
-                $this->ensureSlotLockFreeAndAvailable($dt, $excludeId);
+                $this->ensureSlotLockFreeAndAvailable($dt, null);
             }
 
             foreach ($toApprove as $dt) {
@@ -263,8 +260,6 @@ class ApprovalController extends Controller
                     'status' => BookingStatus::APPROVED,
                     'decision_note' => $decisionNote,
                 ]);
-
-                $this->cancelParentIfReschedule($lockedBooking);
 
                 $approvedRooms = $toApprove->pluck('room_id')->join(', ');
                 $rejectedRooms = $toReject->pluck('room_id')->join(', ');
@@ -328,10 +323,8 @@ class ApprovalController extends Controller
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedBooking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
 
-            $excludeId = $lockedBooking->rescheduleParentId();
-
             if ($data['status'] === 'approved') {
-                $this->ensureSlotLockFreeAndAvailable($detail, $excludeId);
+                $this->ensureSlotLockFreeAndAvailable($detail, null);
                 $newDetailStatus = BookingDetailStatus::APPROVED;
                 $action = 'approve';
                 $verb = 'Disetujui';
@@ -368,7 +361,6 @@ class ApprovalController extends Controller
 
                 if ($hasAnyApproved) {
                     $lockedBooking->update(['status' => BookingStatus::APPROVED]);
-                    $this->cancelParentIfReschedule($lockedBooking);
                 } else {
                     $lockedBooking->update([
                         'status' => BookingStatus::REJECTED,
@@ -437,15 +429,6 @@ class ApprovalController extends Controller
             throw ValidationException::withMessages([
                 'status' => "Ruangan {$detail->room_id} memiliki konflik jadwal atau bentrok dengan peminjaman lain yang telah disetujui.",
             ]);
-        }
-    }
-
-    private function cancelParentIfReschedule(Booking $booking): void
-    {
-        if ($booking->rescheduleParentId() !== null && $booking->parent) {
-            $parent = $booking->parent;
-            $parent->update(['status' => BookingStatus::CANCELLED]);
-            $parent->details()->update(['status' => BookingDetailStatus::CANCELLED]);
         }
     }
 }

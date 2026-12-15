@@ -13,8 +13,8 @@
                 <div class="p-3 bg-light border rounded small mb-4 text-secondary">
                     <div class="fw-semibold text-dark mb-1">Alur Pendaftaran (2 Tahap):</div>
                     <ol class="mb-0 ps-3">
-                        <li><strong class="text-dark">Verifikasi Email:</strong> Tautan konfirmasi akan dikirimkan ke email Anda.</li>
-                        <li><strong class="text-dark">Persetujuan Pengelola:</strong> Akun Anda akan ditinjau oleh Kepala Lab / Staf Lab sebelum dapat membuat pengajuan peminjaman.</li>
+                        <li><strong class="text-dark">Verifikasi Email (Berlaku 24 Jam):</strong> Tautan konfirmasi dikirim ke email Anda dan hanya berlaku <strong>24 jam</strong> (lewat dari itu harus daftar ulang).</li>
+                        <li><strong class="text-dark">Persetujuan Pengelola:</strong> Setelah email diverifikasi, akun Anda akan ditinjau oleh Kepala Lab / Staf Lab sebelum dapat membuat pengajuan peminjaman.</li>
                     </ol>
                 </div>
 

@@ -5,7 +5,7 @@
     <div>
         <h1 class="h3 fw-bold mb-1">Hari Libur Periode: {{ $period->name }}</h1>
         <p class="text-secondary mb-0">
-            Rentang Periode: <span class="fw-semibold text-dark">{{ $period->start_date->format('d/m/Y') }} s/d {{ $period->end_date->format('d/m/Y') }}</span>.
+            Rentang Periode: <span class="fw-semibold text-dark">{{ \App\Support\DateFormatter::shortDate($period->start_date) }} s/d {{ \App\Support\DateFormatter::shortDate($period->end_date) }}</span>.
             Hari libur yang menutup Senin s/d Jumat penuh akan membuat minggu tersebut dilewati dari penomoran kuliah.
         </p>
     </div>

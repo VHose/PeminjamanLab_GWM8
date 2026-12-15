@@ -50,9 +50,18 @@ class PeriodRoleUpdateTest extends TestCase
         $this->assertTrue($dosen->hasRole('Dosen'));
         $this->assertFalse($dosen->hasRole('Kepala_Prodi'));
 
+        $startDate = now()->subMonth()->toDateString();
+        $endDate = now()->addMonths(6)->toDateString();
+
         $response = $this->actingAs($kalab)
-            ->put(route('admin.period-roles.update-user', [$period->id, $dosen->id]), [
+            ->put(route('admin.user-roles.update-user', $dosen), [
                 'role_ids' => [$dosenRole->id, $kaprodiRole->id],
+                'role_dates' => [
+                    $kaprodiRole->id => [
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                    ],
+                ],
             ]);
 
         $response->assertSessionHas('success');
@@ -60,14 +69,13 @@ class PeriodRoleUpdateTest extends TestCase
         $this->assertDatabaseHas('user_role', [
             'user_id' => 'DSN001',
             'role_id' => $dosenRole->id,
-            'period_id' => $period->id,
         ]);
 
-        $this->assertDatabaseHas('user_role', [
-            'user_id' => 'DSN001',
-            'role_id' => $kaprodiRole->id,
-            'period_id' => $period->id,
-        ]);
+        $kaprodiRow = UserRole::where('user_id', 'DSN001')
+            ->where('role_id', $kaprodiRole->id)
+            ->firstOrFail();
+        $this->assertSame($startDate, $kaprodiRow->start_date?->toDateString());
+        $this->assertSame($endDate, $kaprodiRow->end_date?->toDateString());
 
         $dosen->refresh();
         $this->assertTrue($dosen->hasRole('Dosen'));

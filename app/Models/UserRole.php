@@ -3,6 +3,9 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasCompositePrimaryKey;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -10,26 +13,40 @@ class UserRole extends Model
 {
     use HasCompositePrimaryKey;
 
+    public const TENURE_ROLES = ['Kepala_Lab', 'Kepala_Prodi', 'Staf_Lab'];
+
     protected $table = 'user_role';
 
     public $timestamps = false;
 
     public $incrementing = false;
 
-    protected $primaryKey = ['user_id', 'role_id', 'period_id'];
+    protected $primaryKey = ['user_id', 'role_id'];
 
     protected $fillable = [
         'user_id',
         'role_id',
-        'period_id',
+        'start_date',
+        'end_date',
     ];
 
     protected static function booted(): void
     {
-        static::saved(static function () {
+        static::saving(function (UserRole $userRole): void {
+            $roleName = $userRole->role?->name
+                ?? Role::where('id', $userRole->role_id)->value('name');
+
+            if ($roleName === 'Admin') {
+                $userRole->start_date = null;
+                $userRole->end_date = null;
+            }
+        });
+
+        static::saved(static function (): void {
             User::flushRoleCache();
         });
-        static::deleted(static function () {
+
+        static::deleted(static function (): void {
             User::flushRoleCache();
         });
     }
@@ -38,8 +55,25 @@ class UserRole extends Model
     {
         return [
             'role_id' => 'integer',
-            'period_id' => 'integer',
+            'start_date' => 'date',
+            'end_date' => 'date',
         ];
+    }
+
+    public function getRouteKey(): string
+    {
+        return "{$this->user_id}~{$this->role_id}";
+    }
+
+    public function resolveRouteBinding($value, $field = null): ?self
+    {
+        if (is_string($value) && preg_match('/^(.+)~(\d+)$/', $value, $matches)) {
+            return $this->where('user_id', $matches[1])
+                ->where('role_id', (int) $matches[2])
+                ->first();
+        }
+
+        return null;
     }
 
     public function user(): BelongsTo
@@ -52,8 +86,58 @@ class UserRole extends Model
         return $this->belongsTo(Role::class, 'role_id');
     }
 
-    public function period(): BelongsTo
+    public static function requiresTenureDates(?string $roleName): bool
     {
-        return $this->belongsTo(Period::class, 'period_id');
+        if ($roleName === null) {
+            return false;
+        }
+
+        return in_array($roleName, self::TENURE_ROLES, true);
+    }
+
+    public function scopeActiveOn(Builder $query, ?CarbonInterface $date = null): Builder
+    {
+        $dateStr = ($date ?? Carbon::now())->toDateString();
+
+        return $query->where(function (Builder $outer) use ($dateStr): void {
+            $outer->whereHas('role', function (Builder $rq): void {
+                $rq->where('name', 'Admin');
+            })->orWhere(function (Builder $dated) use ($dateStr): void {
+                $dated->where(function (Builder $s) use ($dateStr): void {
+                    $s->whereNull('start_date')->orWhereDate('start_date', '<=', $dateStr);
+                })->where(function (Builder $e) use ($dateStr): void {
+                    $e->whereNull('end_date')->orWhereDate('end_date', '>=', $dateStr);
+                });
+            });
+        });
+    }
+
+    public function tenureStatus(?CarbonInterface $date = null): string
+    {
+        $roleName = $this->role?->name;
+        if ($roleName === 'Admin') {
+            return 'permanent';
+        }
+
+        if ($this->start_date === null && $this->end_date === null) {
+            return 'permanent';
+        }
+
+        $todayStr = ($date ?? Carbon::now())->toDateString();
+
+        if ($this->start_date !== null && $this->start_date->toDateString() > $todayStr) {
+            return 'upcoming';
+        }
+
+        if ($this->end_date !== null && $this->end_date->toDateString() < $todayStr) {
+            return 'expired';
+        }
+
+        return 'active';
+    }
+
+    public function isActiveOn(?CarbonInterface $date = null): bool
+    {
+        return in_array($this->tenureStatus($date), ['active', 'permanent'], true);
     }
 }

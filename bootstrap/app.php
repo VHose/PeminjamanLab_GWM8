@@ -21,14 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->render(function (\Illuminate\Routing\Exceptions\InvalidSignatureException $e, \Illuminate\Http\Request $request) {
             if ($request->is('email/verify/*')) {
-                $currentUser = \Illuminate\Support\Facades\Auth::user();
-                if ($currentUser && $currentUser->isExpiredUnverifiedVisitor()) {
-                    \Illuminate\Support\Facades\Auth::logout();
-                    $request->session()->invalidate();
-                    $request->session()->regenerateToken();
-                }
-
-                \App\Models\User::purgeExpiredUnverifiedVisitors();
+                \App\Models\TemporaryUser::purgeExpired();
 
                 return redirect()->route('register')->with(
                     'error',

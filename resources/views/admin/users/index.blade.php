@@ -5,7 +5,7 @@
     <div>
         <h1 class="h3 fw-bold mb-1">
             @if($canManageUsers)
-                Kelola Pengguna & Visitor
+                Kelola Pengguna, Jabatan & Visitor
             @else
                 Persetujuan Akun Visitor
             @endif
@@ -13,9 +13,6 @@
     </div>
     @if($canManageUsers)
         <div class="d-flex gap-2 flex-wrap @if($activeTab === 'visitors') d-none @endif" id="userManagementHeaderActions">
-            <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#copyRolesModal">
-                Salin Peran per Periode
-            </button>
             <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#uploadStaffModal">
                 Upload Staf Lab
             </button>
@@ -51,17 +48,7 @@
     <div class="card-header bg-white py-3">
         <div class="row g-2 align-items-end">
             <div class="col-md-3">
-                <label class="form-label small fw-semibold text-secondary mb-1">Periode Semester</label>
-                <select id="userPeriodFilter" class="form-select form-select-sm" data-default="{{ $selectedPeriodId }}">
-                    @foreach($allPeriods as $p)
-                        <option value="{{ $p->id }}" data-period-name="{{ $p->name }}" @if((int) $selectedPeriodId === (int) $p->id) selected @endif>
-                            {{ $p->name }} @if($p->is_active) (Aktif) @endif
-                        </option>
-                    @endforeach
-                </select>
-            </div>
-            <div class="col-md-3">
-                <label class="form-label small fw-semibold text-secondary mb-1">Kategori Peran</label>
+                <label class="form-label small fw-semibold text-secondary mb-1">Kategori Peran Aktif (Hari Ini)</label>
                 <select id="userRoleFilter" class="form-select form-select-sm">
                     <option value="">Semua Peran</option>
                     @foreach($allRoles as $r)
@@ -69,10 +56,10 @@
                             {{ str_replace('_', ' ', $r->name) }}
                         </option>
                     @endforeach
-                    <option value="visitor">Visitor (Tanpa Peran Khusus)</option>
+                    <option value="visitor">Visitor (Tanpa Peran Aktif Khusus)</option>
                 </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small fw-semibold text-secondary mb-1">Program Studi</label>
                 <select id="userProdiFilter" class="form-select form-select-sm">
                     <option value="">Semua Prodi</option>
@@ -83,66 +70,45 @@
                     @endforeach
                 </select>
             </div>
-            <div class="col-md-2">
+            <div class="col-md-3">
                 <label class="form-label small fw-semibold text-secondary mb-1">Status Akun</label>
-                <select id="userStatusFilter" class="form-select form-select-sm">
+                <select id="userStatusFilter" class="form-select form-select-sm" data-default="1">
                     <option value="">Semua Status</option>
-                    <option value="1">Aktif</option>
+                    <option value="1" selected>Aktif</option>
                     <option value="0">Nonaktif</option>
                 </select>
             </div>
-            <div class="col-md-2 d-flex align-items-end">
+            <div class="col-md-3 d-flex align-items-end">
                 <button type="button" id="btnResetUserFilter" class="btn btn-sm btn-outline-secondary d-none">Reset</button>
             </div>
         </div>
     </div>
     <div class="card-body p-3">
-        <table class="table table-hover align-middle text-nowrap mb-0" id="usersTable">
+        <table class="table table-hover align-middle mb-0" id="usersTable">
             <thead class="table-light">
                 <tr>
-                    <th class="text-start">NIK / ID</th>
                     <th class="text-start">Nama Pengguna</th>
-                    <th class="text-start">Email</th>
+                    <th class="text-start">Peran</th>
                     <th class="text-start">Program Studi</th>
-                    <th class="text-start" id="periodRoleHeader">Peran</th>
-                    <th class="text-start">Status</th>
-                    <th class="text-start" style="width: 200px;">Aksi</th>
+                    <th class="text-start" style="width: 210px;">Aksi</th>
                 </tr>
             </thead>
             <tbody>
                 @foreach($users as $user)
                     @php
                         $isInvalidEmail = str_ends_with($user->email, '@belum-diisi.invalid');
-                        $userPeriodRoles = $user->userRoles->filter(function ($ur) use ($selectedPeriodId) {
-                            return (int) $ur->period_id === (int) $selectedPeriodId || $ur->period_id === null;
-                        });
-                        $otherRoles = [];
-                        foreach ($user->userRoles as $ur) {
-                            if ($ur->role && $ur->role->name) {
-                                $otherRoles[$ur->role->name] = true;
-                            }
-                        }
-                        $isGlobalAdmin = isset($otherRoles['Admin']);
+                        $activeUserRoles = $user->userRoles->filter(fn ($ur) => $ur->isActiveOn());
+                        $inactiveUserRoles = $user->userRoles->filter(fn ($ur) => ! $ur->isActiveOn());
+                        $activeRoleIds = $activeUserRoles->pluck('role_id')->map(fn ($id) => (string) $id)->values()->all();
+                        $activeRoleNames = $activeUserRoles->map(fn ($ur) => $ur->role?->name)->filter()->values()->all();
 
-                        $rolesByPeriod = [];
-                        foreach ($allPeriods as $p) {
-                            $pRoles = [];
-                            foreach ($user->userRoles as $ur) {
-                                if ((int) $ur->period_id === (int) $p->id || $ur->period_id === null) {
-                                    $rawRoleName = '';
-                                    $displayRoleName = '-';
-                                    if ($ur->role && $ur->role->name) {
-                                        $rawRoleName = $ur->role->name;
-                                        $displayRoleName = str_replace('_', ' ', $rawRoleName);
-                                    }
-                                    $pRoles[] = [
-                                        'id' => (string) $ur->role_id,
-                                        'name' => $displayRoleName,
-                                        'raw' => $rawRoleName,
-                                    ];
-                                }
-                            }
-                            $rolesByPeriod[(string) $p->id] = $pRoles;
+                        $roleAssignmentsMap = [];
+                        foreach ($user->userRoles as $ur) {
+                            $roleAssignmentsMap[(string) $ur->role_id] = [
+                                'start_date' => $ur->start_date?->toDateString() ?? '',
+                                'end_date' => $ur->end_date?->toDateString() ?? '',
+                                'status' => $ur->tenureStatus(),
+                            ];
                         }
 
                         if ($user->is_active) {
@@ -156,55 +122,74 @@
                             $toggleTitle = 'Aktifkan';
                             $toggleIcon = 'check';
                         }
-
-                        if ($isGlobalAdmin) {
-                            $globalAdminStr = '1';
-                        } else {
-                            $globalAdminStr = '0';
-                        }
                     @endphp
                     <tr
                         data-user-slug="{{ Str::slug($user->id) }}"
                         data-prodi="{{ $user->study_program_id ?? '' }}"
                         data-status="{{ $rowStatusStr }}"
-                        data-global-admin="{{ $globalAdminStr }}"
-                        data-roles-by-period='@json($rolesByPeriod)'
+                        data-active-role-ids='@json($activeRoleIds)'
+                        data-active-role-names='@json($activeRoleNames)'
+                        data-role-assignments='@json($roleAssignmentsMap)'
                     >
-                        <td class="fw-bold font-monospace text-primary text-start">{{ $user->id }}</td>
-                        <td class="fw-semibold text-start">
-                            {{ $user->name }}
+                        <td class="text-start">
+                            <div class="fw-semibold">{{ $user->name }}</div>
+                            <div class="small text-muted">
+                                @if($isInvalidEmail)
+                                    <span class="text-danger fw-semibold">{{ $user->email }}</span>
+                                    <span class="badge text-bg-danger ms-1">Invalid</span>
+                                @else
+                                    {{ $user->email }}
+                                @endif
+                            </div>
                             @if($user->phone)
                                 <div class="small text-muted">{{ $user->phone }}</div>
                             @endif
                         </td>
                         <td class="text-start">
-                            @if($isInvalidEmail)
-                                <span class="text-danger fw-semibold">{{ $user->email }}</span>
-                                <span class="badge text-bg-danger ms-1">Invalid</span>
+                            @if($activeUserRoles->isNotEmpty())
+                                @foreach($activeUserRoles as $uRole)
+                                    @php
+                                        $rName = $uRole->role->name ?? '-';
+                                    @endphp
+                                    <div class="mb-1">
+                                        <div class="fw-semibold text-dark">{{ str_replace('_', ' ', $rName) }}</div>
+                                        @if($uRole->end_date)
+                                            <div class="small text-muted text-nowrap">(s/d {{ \App\Support\DateFormatter::shortDate($uRole->end_date) }})</div>
+                                        @endif
+                                    </div>
+                                @endforeach
                             @else
-                                {{ $user->email }}
+                                <span class="text-secondary fw-medium">Visitor</span>
+                            @endif
+
+                            @if($inactiveUserRoles->isNotEmpty())
+                                <div class="mt-1">
+                                    @foreach($inactiveUserRoles as $inRole)
+                                        @php
+                                            $inName = str_replace('_', ' ', $inRole->role->name ?? '-');
+                                            $inStatus = $inRole->tenureStatus();
+                                        @endphp
+                                        @if($inStatus === 'expired')
+                                            <div class="mb-1">
+                                                <div class="fw-medium text-danger" title="Masa jabatan berakhir {{ \App\Support\DateFormatter::shortDate($inRole->end_date) }}">
+                                                    {{ $inName }}
+                                                </div>
+                                                <div class="small text-danger text-nowrap">(Berakhir {{ \App\Support\DateFormatter::shortDate($inRole->end_date) }})</div>
+                                            </div>
+                                        @elseif($inStatus === 'upcoming')
+                                            <div class="mb-1">
+                                                <div class="fw-medium text-secondary" title="Berlaku mulai {{ \App\Support\DateFormatter::shortDate($inRole->start_date) }}">
+                                                    {{ $inName }}
+                                                </div>
+                                                <div class="small text-secondary text-nowrap">(Mulai {{ \App\Support\DateFormatter::shortDate($inRole->start_date) }})</div>
+                                            </div>
+                                        @endif
+                                    @endforeach
+                                </div>
                             @endif
                         </td>
                         <td class="text-start">{{ $user->studyProgram->name ?? '-' }}</td>
-                        <td class="text-start user-period-roles-cell">
-                            @if($userPeriodRoles->isNotEmpty())
-                                @foreach($userPeriodRoles as $uRole)
-                                    <span class="badge bg-primary mb-1">{{ str_replace('_', ' ', $uRole->role->name ?? '-') }}</span>
-                                @endforeach
-                            @elseif($isGlobalAdmin)
-                                <span class="badge bg-dark mb-1">Admin</span>
-                            @else
-                                <span class="badge bg-light text-secondary border">Visitor</span>
-                            @endif
-                        </td>
-                        <td class="text-start">
-                            @if($user->is_active)
-                                <span class="badge bg-success">Aktif</span>
-                            @else
-                                <span class="badge bg-danger">Nonaktif</span>
-                            @endif
-                        </td>
-                        <td class="text-start">
+                        <td class="text-start text-nowrap">
                             <div class="d-inline-flex gap-1 align-items-center">
                                 <button type="button" class="btn btn-sm btn-outline-primary"
                                     data-bs-toggle="modal"
@@ -261,7 +246,7 @@
                     <th class="text-start">Kontak</th>
                     <th class="text-center">Status Akun</th>
                     <th class="text-start">Waktu Daftar</th>
-                    <th class="text-end" style="width: 120px;">Aksi</th>
+                    <th class="text-start" style="width: 120px;">Aksi</th>
                 </tr>
             </thead>
             <tbody>
@@ -271,7 +256,7 @@
                         $vCreatedDisplay = '-';
                         if ($vUser->created_at) {
                             $vCreatedOrder = $vUser->created_at->format('Y-m-d H:i:s');
-                            $vCreatedDisplay = $vUser->created_at->format('d/m/Y H:i');
+                            $vCreatedDisplay = \App\Support\DateFormatter::shortDateTime($vUser->created_at);
                         }
                     @endphp
                     <tr>
@@ -279,7 +264,7 @@
                             <div class="fw-semibold text-dark">{{ $vUser->name }}</div>
                             <div class="small text-secondary">
                                 {{ $vUser->email }}
-                                <span class="badge text-bg-success ms-1" title="Diverifikasi pada {{ $vUser->email_verified_at?->format('d/m/Y H:i') }}">Verified</span>
+                                <span class="badge text-bg-success ms-1">Verified</span>
                             </div>
                         </td>
                         <td>
@@ -310,8 +295,8 @@
                         <td class="small text-secondary" data-order="{{ $vCreatedOrder }}">
                             {{ $vCreatedDisplay }}
                         </td>
-                        <td class="text-end">
-                            <div class="d-inline-flex justify-content-end gap-1">
+                        <td class="text-start">
+                            <div class="d-inline-flex justify-content-start gap-1">
                                 @if($vUser->status !== 'active')
                                     <form method="post" action="{{ route('admin.visitor-approvals.approve', $vUser) }}" class="d-inline m-0" data-confirm="Setujui akun visitor {{ $vUser->name }}? User akan dapat mengajukan peminjaman lab.">
                                         @csrf
@@ -347,10 +332,10 @@
 
 @if($canManageUsers)
 <div class="modal fade text-start" id="sharedRoleModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title fw-bold">Kelola Peran: <span id="sharedRoleUserName">-</span></h5>
+                <h5 class="modal-title fw-bold">Kelola Peran & Masa Jabatan: <span id="sharedRoleUserName">-</span></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <form method="post" id="sharedRoleForm" action="">
@@ -360,12 +345,45 @@
                     <div class="row g-2">
                         @foreach($allRoles as $role)
                             @if($role->name !== 'Visitor')
-                                <div class="col-6">
-                                    <div class="form-check p-2 border rounded bg-light">
-                                        <input class="form-check-input ms-1 user-role-checkbox" type="checkbox" name="role_ids[]" value="{{ $role->id }}" id="shared_role_{{ $role->id }}">
-                                        <label class="form-check-label fw-semibold ms-2" for="shared_role_{{ $role->id }}">
-                                            {{ str_replace('_', ' ', $role->name) }}
-                                        </label>
+                                @php
+                                    $requiresTenure = in_array($role->name, \App\Models\UserRole::TENURE_ROLES, true);
+                                    $isRestrictedAdmin = $role->name === 'Admin' && ! $isCurrentUserAdmin;
+                                @endphp
+                                <div class="col-12">
+                                    <div class="p-3 border rounded bg-light role-assignment-card" data-role-id="{{ $role->id }}" data-requires-tenure="{{ $requiresTenure ? '1' : '0' }}">
+                                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                            <div class="form-check m-0">
+                                                <input class="form-check-input user-role-checkbox"
+                                                    type="checkbox"
+                                                    name="role_ids[]"
+                                                    value="{{ $role->id }}"
+                                                    id="shared_role_{{ $role->id }}"
+                                                    @if($isRestrictedAdmin) disabled @endif>
+                                                <label class="form-check-label fw-semibold ms-1" for="shared_role_{{ $role->id }}">
+                                                    {{ str_replace('_', ' ', $role->name) }}
+                                                </label>
+                                            </div>
+                                            @if($role->name === 'Admin')
+                                                <span class="small fw-semibold text-dark">Permanen (Tanpa Batas Tanggal)</span>
+                                            @elseif($role->name === 'Dosen')
+                                                <span class="small fw-medium text-secondary">Identitas Pengajar Permanen</span>
+                                            @else
+                                                <span class="small text-secondary tenure-status-hint">Wajib Atur Tanggal Mulai & Selesai</span>
+                                            @endif
+                                        </div>
+
+                                        @if($requiresTenure)
+                                            <div class="row g-2 mt-2 role-tenure-dates-box d-none">
+                                                <div class="col-md-6">
+                                                    <label class="form-label small fw-semibold mb-1">Tanggal Mulai Menjabat <span class="text-danger">*</span></label>
+                                                    <input type="date" name="role_dates[{{ $role->id }}][start_date]" class="form-control form-control-sm role-start-date">
+                                                </div>
+                                                <div class="col-md-6">
+                                                    <label class="form-label small fw-semibold mb-1">Tanggal Selesai Menjabat <span class="text-danger">*</span></label>
+                                                    <input type="date" name="role_dates[{{ $role->id }}][end_date]" class="form-control form-control-sm role-end-date">
+                                                </div>
+                                            </div>
+                                        @endif
                                     </div>
                                 </div>
                             @endif
@@ -448,14 +466,26 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">Peran Awal (Periode Aktif)</label>
+                        <label class="form-label fw-semibold">Peran Awal</label>
                         <select name="role_id" class="form-select" id="addUserRoleSelect">
                             @foreach($allRoles as $role)
-                                <option value="{{ $role->id }}" data-role-name="{{ $role->name }}" @if($role->name === 'Visitor') selected @endif>
-                                    {{ str_replace('_', ' ', $role->name) }}
-                                </option>
+                                @if($role->name !== 'Admin' || $isCurrentUserAdmin)
+                                    <option value="{{ $role->id }}" data-role-name="{{ $role->name }}" @if($role->name === 'Visitor') selected @endif>
+                                        {{ str_replace('_', ' ', $role->name) }}
+                                    </option>
+                                @endif
                             @endforeach
                         </select>
+                    </div>
+                    <div class="row g-2 mb-3 d-none" id="addUserTenureDatesRow">
+                        <div class="col-6">
+                            <label class="form-label fw-semibold">Tanggal Mulai Berlaku <span class="text-danger">*</span></label>
+                            <input type="date" name="start_date" id="addUserStartDate" class="form-control" value="{{ now()->toDateString() }}">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label fw-semibold">Tanggal Selesai Berlaku <span class="text-danger">*</span></label>
+                            <input type="date" name="end_date" id="addUserEndDate" class="form-control" value="{{ now()->addMonths(6)->toDateString() }}">
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Kata Sandi <span class="text-danger">*</span></label>
@@ -476,80 +506,49 @@
     </div>
 </div>
 
-<div class="modal fade" id="copyRolesModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title fw-bold">Salin Penugasan Peran Antar Periode</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <form method="post" action="{{ route('admin.period-roles.copy') }}">
-                @csrf
-                <div class="modal-body">
-                    <p class="small text-secondary mb-3">
-                        Fitur ini akan menyalin seluruh peran staf/dosen/kaprodi/kalab dari periode asal ke periode tujuan tanpa menimpa peran yang sudah ada.
-                    </p>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Dari Periode (Sumber):</label>
-                        <select name="from_period_id" class="form-select" required>
-                            @foreach($allPeriods as $p)
-                                <option value="{{ $p->id }}" @if((int) $selectedPeriodId !== (int) $p->id) selected @endif>
-                                    {{ $p->name }} @if($p->is_active) (Aktif) @endif
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Ke Periode (Tujuan):</label>
-                        <select name="to_period_id" class="form-select" required>
-                            @foreach($allPeriods as $p)
-                                <option value="{{ $p->id }}" @if((int) $selectedPeriodId === (int) $p->id) selected @endif>
-                                    {{ $p->name }} @if($p->is_active) (Aktif) @endif
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                    <button type="submit" class="btn btn-primary">Salin Peran Sekarang</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
 <div class="modal fade" id="uploadStaffModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title fw-bold">Upload Daftar Staf Lab / Dosen (CSV/Teks)</h5>
+                <h5 class="modal-title fw-bold">Upload Massal Staf Lab (CSV / XLSX)</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
-            <form method="post" action="{{ route('admin.period-roles.upload') }}" enctype="multipart/form-data">
+            <form method="post" action="{{ route('admin.user-roles.upload') }}" enctype="multipart/form-data">
                 @csrf
                 <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Pilih Periode Tujuan:</label>
-                        <select name="period_id" class="form-select" required>
-                            @foreach($allPeriods as $p)
-                                <option value="{{ $p->id }}" @if((int) $selectedPeriodId === (int) $p->id) selected @endif>
-                                    {{ $p->name }} @if($p->is_active) (Aktif) @endif
-                                </option>
-                            @endforeach
-                        </select>
+                    <div class="p-3 bg-light border rounded mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div class="small text-secondary">
+                            <strong class="text-dark d-block">Template Format Upload Staf Lab</strong>
+                            Kolom: <strong>NIK / NRP, Nama Lengkap, Email, Peran, Kode Prodi</strong> atau format <strong>NRP, Nama, Lab, Jabatan</strong> (email &amp; prodi otomatis)
+                        </div>
+                        <div class="d-flex gap-2">
+                            <a href="{{ route('admin.user-roles.template', 'xlsx') }}" class="btn btn-sm btn-outline-success fw-semibold">Unduh Template (.xlsx)</a>
+                            <a href="{{ route('admin.user-roles.template', 'csv') }}" class="btn btn-sm btn-outline-secondary fw-semibold">Unduh Template (.csv)</a>
+                        </div>
                     </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Tanggal Mulai Berlaku <span class="text-danger">*</span></label>
+                            <input type="date" name="start_date" class="form-control" value="{{ now()->toDateString() }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Tanggal Selesai Berlaku <span class="text-danger">*</span></label>
+                            <input type="date" name="end_date" class="form-control" value="{{ now()->addMonths(6)->toDateString() }}" required>
+                        </div>
+                    </div>
+
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Upload Berkas File (CSV atau XLSX)</label>
-                        <input type="file" name="staff_file" class="form-control" accept=".csv,.txt,.xlsx">
+                        <input type="file" name="staff_file" class="form-control" accept=".csv,.txt,.xlsx,.xls">
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Atau Tempel Teks Daftar Staf (Format: NIK, Nama, Email, Peran, KodeProdi):</label>
-                        <textarea name="staff_text" rows="5" class="form-control font-monospace small" placeholder="STF001, Budi Santoso, budi@maranatha.ac.id, Staf_Lab, 72&#10;720099, Dosen Tamu, dosentamu@maranatha.ac.id, Dosen, 72"></textarea>
+                    <div class="mb-0">
+                        <label class="form-label fw-semibold">Atau Tempel Teks Daftar Staf (CSV / Salin dari Excel: NRP, Nama, Lab, Jabatan):</label>
+                        <textarea name="staff_text" rows="4" class="form-control font-monospace small" placeholder="2472026&#9;Valentino Hose&#9;Software Engineering&#9;Koordinator Tim&#10;STF001, Budi Santoso, budi@maranatha.ac.id, Staf_Lab, 72"></textarea>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
                     <button type="submit" class="btn btn-primary">Unggah & Terapkan Peran</button>
                 </div>
             </form>
@@ -564,30 +563,29 @@
 $(document).ready(function() {
     if ($('#usersTable').length) {
         const table = window.initAppDataTable('#usersTable', {
-            order: [[1, 'asc']],
+            order: [[0, 'asc']],
             columnDefs: [
-                { orderable: false, targets: [3, 4, 5, 6] },
-                { searchable: false, targets: [6] }
+                { orderable: false, targets: [1, 2, 3] },
+                { searchable: false, targets: [3] }
             ]
         }, function(rowNode) {
-            const periodId = String($('#userPeriodFilter').val() || '');
             const roleVal = $('#userRoleFilter').val();
             const prodiVal = $('#userProdiFilter').val();
             const statusVal = $('#userStatusFilter').val();
 
             if (roleVal) {
-                let rolesByPeriod = {};
+                let activeRoleIds = [];
+                let activeRoleNames = [];
                 try {
-                    rolesByPeriod = JSON.parse(rowNode.getAttribute('data-roles-by-period') || '{}');
+                    activeRoleIds = JSON.parse(rowNode.getAttribute('data-active-role-ids') || '[]');
+                    activeRoleNames = JSON.parse(rowNode.getAttribute('data-active-role-names') || '[]');
                 } catch (e) {}
-                const pRoles = rolesByPeriod[periodId] || [];
 
                 if (roleVal === 'visitor') {
-                    const hasSpecialRole = pRoles.some(function(r) { return r.raw !== 'Visitor'; });
+                    const hasSpecialRole = activeRoleNames.some(function(n) { return n !== 'Visitor'; });
                     if (hasSpecialRole) return false;
                 } else {
-                    const hasRole = pRoles.some(function(r) { return String(r.id) === String(roleVal); });
-                    if (!hasRole) return false;
+                    if (!activeRoleIds.includes(String(roleVal))) return false;
                 }
             }
 
@@ -604,57 +602,71 @@ $(document).ready(function() {
             return true;
         });
 
-        const periodRolesBaseUrl = @json(url('/admin/period-roles'));
-
-        function updatePeriodDisplay() {
-            const periodId = String($('#userPeriodFilter').val() || '');
-            const periodName = $('#userPeriodFilter option:selected').data('period-name') || 'Periode Ini';
-            $('#periodRoleHeader').text('Peran (' + periodName + ')');
-
-            table.rows().nodes().each(function(rowNode) {
-                let rolesByPeriod = {};
-                try {
-                    rolesByPeriod = JSON.parse(rowNode.getAttribute('data-roles-by-period') || '{}');
-                } catch (e) {}
-                const pRoles = rolesByPeriod[periodId] || [];
-                const isGlobalAdmin = rowNode.getAttribute('data-global-admin') === '1';
-                const cell = rowNode.querySelector('.user-period-roles-cell');
-
-                if (cell) {
-                    if (pRoles.length > 0) {
-                        cell.innerHTML = pRoles.map(function(r) {
-                            return '<span class="badge bg-primary mb-1 me-1">' + window.escapeHtml(r.name) + '</span>';
-                        }).join('');
-                    } else if (isGlobalAdmin) {
-                        cell.innerHTML = '<span class="badge bg-dark mb-1">Admin</span>';
-                    } else {
-                        cell.innerHTML = '<span class="badge bg-light text-secondary border">Visitor</span>';
-                    }
-                }
-            });
-        }
+        const userRolesUpdateBaseUrl = @json(url('/admin/user-roles/user'));
+        const todayIso = @json(now()->toDateString());
+        const defaultEndIso = @json(now()->addMonths(6)->toDateString());
 
         const sharedRoleModalEl = document.getElementById('sharedRoleModal');
         if (sharedRoleModalEl) {
+            function syncRoleCardDates(card) {
+                const cb = card.querySelector('.user-role-checkbox');
+                const requiresTenure = card.getAttribute('data-requires-tenure') === '1';
+                const datesBox = card.querySelector('.role-tenure-dates-box');
+                if (!requiresTenure || !datesBox) return;
+
+                const startInp = datesBox.querySelector('.role-start-date');
+                const endInp = datesBox.querySelector('.role-end-date');
+                const checked = Boolean(cb && cb.checked);
+
+                datesBox.classList.toggle('d-none', !checked);
+                if (startInp) {
+                    startInp.required = checked;
+                    if (checked && !startInp.value) startInp.value = todayIso;
+                }
+                if (endInp) {
+                    endInp.required = checked;
+                    if (checked && !endInp.value) endInp.value = defaultEndIso;
+                }
+            }
+
+            sharedRoleModalEl.querySelectorAll('.role-assignment-card').forEach(function(card) {
+                const cb = card.querySelector('.user-role-checkbox');
+                if (cb) {
+                    cb.addEventListener('change', function() {
+                        syncRoleCardDates(card);
+                    });
+                }
+            });
+
             sharedRoleModalEl.addEventListener('show.bs.modal', function(event) {
                 const btn = event.relatedTarget;
                 if (!btn) return;
                 const userId = btn.getAttribute('data-user-id') || '';
                 const userName = btn.getAttribute('data-user-name') || '-';
-                const periodId = String($('#userPeriodFilter').val() || '');
                 const rowNode = btn.closest('tr');
 
-                let rolesByPeriod = {};
+                let assignments = {};
                 try {
-                    rolesByPeriod = JSON.parse(rowNode?.getAttribute('data-roles-by-period') || '{}');
+                    assignments = JSON.parse(rowNode?.getAttribute('data-role-assignments') || '{}');
                 } catch (e) {}
-                const pRoles = rolesByPeriod[periodId] || [];
-                const activeIds = pRoles.map(function(r) { return String(r.id); });
 
                 document.getElementById('sharedRoleUserName').textContent = userName;
-                document.getElementById('sharedRoleForm').action = periodRolesBaseUrl + '/' + encodeURIComponent(periodId) + '/' + encodeURIComponent(userId);
-                sharedRoleModalEl.querySelectorAll('.user-role-checkbox').forEach(function(cb) {
-                    cb.checked = activeIds.includes(String(cb.value));
+                document.getElementById('sharedRoleForm').action = userRolesUpdateBaseUrl + '/' + encodeURIComponent(userId);
+
+                sharedRoleModalEl.querySelectorAll('.role-assignment-card').forEach(function(card) {
+                    const roleId = String(card.getAttribute('data-role-id') || '');
+                    const cb = card.querySelector('.user-role-checkbox');
+                    const assignment = assignments[roleId] || null;
+                    if (cb) {
+                        cb.checked = Boolean(assignment);
+                    }
+
+                    const startInp = card.querySelector('.role-start-date');
+                    const endInp = card.querySelector('.role-end-date');
+                    if (startInp) startInp.value = assignment?.start_date || '';
+                    if (endInp) endInp.value = assignment?.end_date || '';
+
+                    syncRoleCardDates(card);
                 });
             });
         }
@@ -672,20 +684,14 @@ $(document).ready(function() {
             });
         }
 
+        const defaultUserStatus = String($('#userStatusFilter').attr('data-default') || '1');
+
         function syncUserResetBtn() {
-            const defaultPeriod = String($('#userPeriodFilter').data('default') || '');
-            const hasFilter = String($('#userPeriodFilter').val()) !== defaultPeriod
-                || $('#userRoleFilter').val() !== ''
+            const hasFilter = $('#userRoleFilter').val() !== ''
                 || $('#userProdiFilter').val() !== ''
-                || $('#userStatusFilter').val() !== '';
+                || String($('#userStatusFilter').val() || '') !== defaultUserStatus;
             $('#btnResetUserFilter').toggleClass('d-none', !hasFilter);
         }
-
-        $('#userPeriodFilter').on('change', function() {
-            updatePeriodDisplay();
-            syncUserResetBtn();
-            table.draw();
-        });
 
         $('#userRoleFilter, #userProdiFilter, #userStatusFilter').on('change', function() {
             syncUserResetBtn();
@@ -693,13 +699,13 @@ $(document).ready(function() {
         });
 
         $('#btnResetUserFilter').on('click', function() {
-            const defaultPeriod = String($('#userPeriodFilter').data('default') || '');
-            $('#userPeriodFilter').val(defaultPeriod);
-            $('#userRoleFilter, #userProdiFilter, #userStatusFilter').val('');
-            updatePeriodDisplay();
+            $('#userRoleFilter, #userProdiFilter').val('');
+            $('#userStatusFilter').val(defaultUserStatus);
             syncUserResetBtn();
             table.draw();
         });
+
+        syncUserResetBtn();
 
         const addModal = document.getElementById('addUserModal');
         if (addModal) {
@@ -708,37 +714,47 @@ $(document).ready(function() {
             const pwdInput = document.getElementById('addUserPassword');
             const pwdConfirmInput = document.getElementById('addUserPasswordConfirm');
             const pwdHint = document.getElementById('addUserDosenPwdHint');
+            const tenureRow = document.getElementById('addUserTenureDatesRow');
+            const startInput = document.getElementById('addUserStartDate');
+            const endInput = document.getElementById('addUserEndDate');
+            const tenureRoles = ['Kepala_Lab', 'Kepala_Prodi', 'Staf_Lab'];
             let pwdManuallyEdited = false;
 
-            function syncDosenDefaultPassword() {
-                if (!nikInput || !roleSelect || !pwdInput || !pwdConfirmInput) return;
+            function syncAddUserRoleFields() {
+                if (!roleSelect) return;
                 const roleName = roleSelect.options[roleSelect.selectedIndex]?.dataset?.roleName || '';
                 const isDosen = roleName === 'Dosen';
+                const needsTenure = tenureRoles.includes(roleName);
+
                 if (pwdHint) {
                     pwdHint.classList.toggle('d-none', !isDosen);
                 }
-                if (isDosen && !pwdManuallyEdited) {
+                if (isDosen && nikInput && pwdInput && pwdConfirmInput && !pwdManuallyEdited) {
                     const nik = (nikInput.value || '').trim();
-                    let doubled = '';
-                    if (nik !== '') {
-                        doubled = nik + nik;
-                    }
+                    const doubled = nik !== '' ? (nik + nik) : '';
                     pwdInput.value = doubled;
                     pwdConfirmInput.value = doubled;
                 }
+
+                if (tenureRow) {
+                    tenureRow.classList.toggle('d-none', !needsTenure);
+                }
+                if (startInput) startInput.required = needsTenure;
+                if (endInput) endInput.required = needsTenure;
             }
 
             if (pwdInput) {
                 pwdInput.addEventListener('input', function() { pwdManuallyEdited = this.value !== ''; });
             }
             if (nikInput) {
-                nikInput.addEventListener('input', syncDosenDefaultPassword);
+                nikInput.addEventListener('input', syncAddUserRoleFields);
             }
             if (roleSelect) {
                 roleSelect.addEventListener('change', function() {
                     pwdManuallyEdited = false;
-                    syncDosenDefaultPassword();
+                    syncAddUserRoleFields();
                 });
+                syncAddUserRoleFields();
             }
         }
     }

@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Constants\BookingType;
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
 use App\Models\Booking;
@@ -115,11 +114,9 @@ class BookingChangeAndCancelTest extends TestCase
             'status' => BookingDetailStatus::APPROVED,
         ]);
 
-        // Submit reschedule request with new slots and reason
+        // Submit reschedule request with new slots and reason (edits the same booking)
         $newDate = now()->addDays(6)->isSunday() ? now()->addDays(7)->toDateString() : now()->addDays(6)->toDateString();
-        $response = $this->post(route('bookings.store'), [
-            'type' => 'change',
-            'parent_booking_id' => $parent->id,
+        $response = $this->put(route('bookings.update', $parent), [
             'notes' => 'Pindah hari karena ada agenda prodi mendadak.',
             'slots' => [
                 [
@@ -133,12 +130,14 @@ class BookingChangeAndCancelTest extends TestCase
 
         $response->assertRedirect();
 
-        $changeBooking = Booking::where('parent_booking_id', $parent->id)->first();
-        $this->assertNotNull($changeBooking);
-        $this->assertEquals(BookingType::RESCHEDULE, $changeBooking->type);
-        $this->assertEquals(BookingStatus::PENDING_KALAB, $changeBooking->status);
-        $this->assertEquals('Budi Budiman', $changeBooking->pic_name);
-        $this->assertEquals('08123456789', $changeBooking->pic_phone);
-        $this->assertEquals('Workshop UI/UX', $changeBooking->purpose);
+        $parent->refresh();
+        $this->assertEquals(BookingStatus::PENDING_KALAB, $parent->status);
+        $this->assertEquals('Budi Budiman', $parent->pic_name);
+        $this->assertEquals('08123456789', $parent->pic_phone);
+        $this->assertEquals('Workshop UI/UX', $parent->purpose);
+        $this->assertEquals('Pindah hari karena ada agenda prodi mendadak.', $parent->decision_note);
+        $this->assertCount(1, $parent->details);
+        $this->assertEquals($newDate, $parent->details->first()->booking_date->toDateString());
+        $this->assertEquals('10:00:00', $parent->details->first()->start_time);
     }
 }

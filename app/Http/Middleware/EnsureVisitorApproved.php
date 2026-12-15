@@ -6,24 +6,10 @@ use App\Models\User;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 class EnsureVisitorApproved
 {
-    public static function handleExpiredVisitorSession(Request $request, string $message): RedirectResponse
-    {
-        if (Auth::check()) {
-            Auth::logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-        }
-
-        User::purgeExpiredUnverifiedVisitors();
-
-        return redirect()->route('register')->with('error', $message);
-    }
-
     public static function checkAccess(Request $request, ?User $user): ?RedirectResponse
     {
         if (! $user) {
@@ -32,20 +18,6 @@ class EnsureVisitorApproved
 
         if ($user->isInternal()) {
             return null;
-        }
-
-        if (! $user->hasVerifiedEmail()) {
-            if ($user->isExpiredUnverifiedVisitor()) {
-                return self::handleExpiredVisitorSession(
-                    $request,
-                    'Masa verifikasi email (24 jam) telah berakhir dan pendaftaran akun Anda dibatalkan otomatis. Silakan daftar kembali.'
-                );
-            }
-
-            return redirect()->route('verification.notice')->with(
-                'warning',
-                'Harap verifikasi alamat email Anda terlebih dahulu sebelum mengajukan peminjaman laboratorium.'
-            );
         }
 
         if ($user->status === 'rejected') {

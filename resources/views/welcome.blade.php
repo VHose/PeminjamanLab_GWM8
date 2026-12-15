@@ -26,9 +26,7 @@
     </div>
     <div class="col-md-4 text-md-end mt-3 mt-md-0">
         @auth
-            @if(!auth()->user()->isInternal() && !auth()->user()->hasVerifiedEmail())
-                <a class="btn btn-warning" href="{{ route('verification.notice') }}">Verifikasi Email</a>
-            @elseif(!auth()->user()->isInternal() && (auth()->user()->status !== 'active' || !auth()->user()->is_active))
+            @if(!auth()->user()->isInternal() && (auth()->user()->status !== 'active' || !auth()->user()->is_active))
                 <button class="btn btn-secondary" disabled title="Menunggu persetujuan akun dari Kepala Lab / Staf Lab">Menunggu Persetujuan</button>
             @else
                 <a class="btn btn-primary" href="{{ route('bookings.create') }}">Ajukan Peminjaman Ruangan</a>

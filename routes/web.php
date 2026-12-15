@@ -12,12 +12,11 @@ use App\Http\Controllers\MasterController;
 use App\Http\Controllers\PasswordChangeController;
 use App\Http\Controllers\PeriodController;
 use App\Http\Controllers\PeriodHolidayController;
-use App\Http\Controllers\PeriodRoleController;
 use App\Http\Controllers\ScheduleImportController;
 use App\Http\Controllers\ScheduleSessionController;
 use App\Http\Controllers\SectionController;
+use App\Http\Controllers\UserRoleController;
 use App\Http\Controllers\VisitorApprovalController;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', DashboardController::class)->name('home');
@@ -36,12 +35,10 @@ Route::middleware('guest')->group(function () {
     Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.update');
 });
 
-Route::middleware('auth')->group(function () {
-    Route::get('/email/verify', [EmailVerificationController::class, 'notice'])->name('verification.notice');
-    Route::post('/email/verification-notification', [EmailVerificationController::class, 'send'])
-        ->middleware('throttle:6,1')
-        ->name('verification.send');
-});
+Route::get('/email/verify', [EmailVerificationController::class, 'notice'])->name('verification.notice');
+Route::post('/email/verification-notification', [EmailVerificationController::class, 'send'])
+    ->middleware('throttle:6,1')
+    ->name('verification.send');
 Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
     ->middleware('signed')
     ->name('verification.verify');
@@ -57,6 +54,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/gwm-lantai8/peminjaman', [BookingController::class, 'create'])->name('bookings.create.alias');
         Route::post('/bookings', [BookingController::class, 'store'])->name('bookings.store');
         Route::get('/bookings/{booking}/change', [BookingController::class, 'change'])->name('bookings.change');
+        Route::put('/bookings/{booking}', [BookingController::class, 'update'])->name('bookings.update');
     });
 
     Route::get('/bookings', [BookingController::class, 'index'])->name('bookings.index');
@@ -95,14 +93,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/users/{user}/reset-password', [AdminUserController::class, 'resetPassword'])->name('admin.users.resetPassword');
         Route::post('/users/{user}/toggle', [AdminUserController::class, 'toggleActive'])->name('admin.users.toggle');
 
-        Route::get('/period-roles', function (Request $request) {
-            return redirect()->route('admin.users.index', $request->query());
-        })->name('admin.period-roles.index');
-        Route::post('/period-roles', [PeriodRoleController::class, 'store'])->name('admin.period-roles.store');
-        Route::post('/period-roles/copy', [PeriodRoleController::class, 'copy'])->name('admin.period-roles.copy');
-        Route::post('/period-roles/upload', [PeriodRoleController::class, 'upload'])->name('admin.period-roles.upload');
-        Route::delete('/period-roles/{periodId}/{userId}/{roleId}', [PeriodRoleController::class, 'destroy'])->name('admin.period-roles.destroy');
-        Route::put('/period-roles/{periodId}/{userId}', [PeriodRoleController::class, 'updateUserRoles'])->name('admin.period-roles.update-user');
+        Route::post('/user-roles', [UserRoleController::class, 'store'])->name('admin.user-roles.store');
+        Route::put('/user-roles/user/{user}', [UserRoleController::class, 'updateUserRoles'])->name('admin.user-roles.update-user');
+        Route::put('/user-roles/{userRole}', [UserRoleController::class, 'update'])->name('admin.user-roles.update');
+        Route::delete('/user-roles/{userRole}', [UserRoleController::class, 'destroy'])->name('admin.user-roles.destroy');
+        Route::post('/user-roles/upload', [UserRoleController::class, 'upload'])->name('admin.user-roles.upload');
+        Route::get('/user-roles/template/{format?}', [UserRoleController::class, 'downloadTemplate'])->name('admin.user-roles.template');
 
         Route::get('/schedules/import', [ScheduleImportController::class, 'index'])->name('admin.schedules.import');
         Route::post('/schedules/import', [ScheduleImportController::class, 'store'])->name('admin.schedules.import.store');

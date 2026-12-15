@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Constants\BookingType;
 use App\Enums\BookingStatus;
 use App\Notifications\BookingApprovedByKaprodiNotification;
 use App\Notifications\BookingFinalResultNotification;
@@ -20,8 +19,6 @@ class Booking extends Model
 
     protected $fillable = [
         'user_id',
-        'parent_booking_id',
-        'type',
         'pic_name',
         'requester_name',
         'pic_phone',
@@ -63,16 +60,6 @@ class Booking extends Model
         return $this->user();
     }
 
-    public function parent(): BelongsTo
-    {
-        return $this->belongsTo(self::class, 'parent_booking_id');
-    }
-
-    public function children(): HasMany
-    {
-        return $this->hasMany(self::class, 'parent_booking_id');
-    }
-
     public function details(): HasMany
     {
         return $this->hasMany(BookingDetail::class, 'booking_id');
@@ -90,16 +77,6 @@ class Booking extends Model
         }
 
         return 'Tidak Diketahui';
-    }
-
-    public function getTypeLabelAttribute(): string
-    {
-        $type = 0;
-        if ($this->type !== null) {
-            $type = (int) $this->type;
-        }
-
-        return BookingType::label($type);
     }
 
     public function getRequesterNameAttribute(): string
@@ -134,20 +111,6 @@ class Booking extends Model
             ->orderBy('booking_date')
             ->orderBy('start_time')
             ->first();
-    }
-
-    public function rescheduleParentId(): ?int
-    {
-        $type = 0;
-        if ($this->type !== null) {
-            $type = (int) $this->type;
-        }
-
-        if ($type === BookingType::RESCHEDULE) {
-            return $this->parent_booking_id;
-        }
-
-        return null;
     }
 
     public function isWithinVisitorH2Window(BookingDetail $firstDetail): bool
@@ -206,7 +169,7 @@ class Booking extends Model
 
     public function notifyNewSubmission(): void
     {
-        $kaprodis = User::activePeriodRoleHolders('Kepala_Prodi');
+        $kaprodis = User::activeRoleHolders('Kepala_Prodi');
         $this->sendEmailTo($kaprodis, new NewBookingSubmittedNotification($this), 'email pengajuan baru');
 
         if ($this->requester && $this->requester->email) {
@@ -216,17 +179,17 @@ class Booking extends Model
 
     public function notifyKaprodiApproved(): void
     {
-        $kalabs = User::activePeriodRoleHolders('Kepala_Lab');
+        $kalabs = User::activeRoleHolders('Kepala_Lab');
         $this->sendEmailTo($kalabs, new BookingApprovedByKaprodiNotification($this), 'email persetujuan Kaprodi ke Kalab');
     }
 
     public function notifyRescheduleSubmission(): void
     {
-        $kalabs = User::activePeriodRoleHolders('Kepala_Lab');
+        $kalabs = User::activeRoleHolders('Kepala_Lab');
         $this->sendEmailTo($kalabs, new RescheduleBookingSubmittedNotification($this), 'email ubah jadwal ke Kalab');
 
         if ($this->requester && $this->requester->email) {
-            $this->sendEmailTo([$this->requester], new BookingSubmittedRequesterNotification($this), 'email konfirmasi ubah jadwal');
+            $this->sendEmailTo([$this->requester], new BookingSubmittedRequesterNotification($this, true), 'email konfirmasi ubah jadwal');
         }
     }
 

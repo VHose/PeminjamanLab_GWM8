@@ -324,22 +324,15 @@ class AdminSettingsTest extends TestCase
             ->assertStatus(200);
     }
 
-    public function test_kalab_can_copy_roles_and_upload_staff(): void
+    public function test_kalab_can_extend_role_tenure_and_upload_staff(): void
     {
-        $oldPeriod = Period::create([
-            'name' => '2025/2026 Genap',
-            'start_date' => '2026-02-16',
-            'end_date' => '2026-06-26',
-            'uts_start' => '2026-04-13',
-            'uts_end' => '2026-04-24',
-            'uas_start' => '2026-06-15',
-            'uas_end' => '2026-06-26',
-            'is_active' => false,
-        ]);
-
         $stafRole = Role::where('name', 'Staf_Lab')->first();
+        $expiredStart = now()->subMonths(4)->toDateString();
+        $expiredEnd = now()->subDay()->toDateString();
+        $activeStart = now()->subDay()->toDateString();
+        $activeEnd = now()->addMonths(6)->toDateString();
 
-        // Di periode lalu ada STF001
+        // Di masa jabatan sebelumnya ada STF001 yang sudah berakhir kemarin
         $staffUser = User::create([
             'id' => 'STF001',
             'name' => 'Staf Lama',
@@ -347,39 +340,51 @@ class AdminSettingsTest extends TestCase
             'password' => Hash::make('secret123'),
             'is_active' => true,
         ]);
-        UserRole::create([
+        $stafTenure = UserRole::create([
             'user_id' => $staffUser->id,
             'role_id' => $stafRole->id,
-            'period_id' => $oldPeriod->id,
+            'start_date' => $expiredStart,
+            'end_date' => $expiredEnd,
         ]);
 
-        // Kepala Lab menyalin peran dari oldPeriod ke this->period
+        $this->assertFalse($staffUser->hasActiveRole('Staf_Lab'));
+
+        // Kepala Lab memperpanjang masa jabatan STF001 berdasarkan tanggal berjalan
         $this->actingAs($this->kalab)
-            ->post(route('admin.period-roles.copy'), [
-                'from_period_id' => $oldPeriod->id,
-                'to_period_id' => $this->period->id,
+            ->put(route('admin.user-roles.update', $stafTenure), [
+                'start_date' => $activeStart,
+                'end_date' => $activeEnd,
             ])
             ->assertSessionHas('success');
 
-        $this->assertDatabaseHas('user_role', [
-            'user_id' => 'STF001',
-            'role_id' => $stafRole->id,
-            'period_id' => $this->period->id,
-        ]);
+        $updatedTenure = $stafTenure->fresh();
+        $this->assertSame($activeStart, $updatedTenure->start_date?->toDateString());
+        $this->assertSame($activeEnd, $updatedTenure->end_date?->toDateString());
+        $this->assertTrue($staffUser->fresh()->hasActiveRole('Staf_Lab'));
 
-        // Upload daftar staf teks
+        // Unduh template CSV dan XLSX upload massal staf lab
         $this->actingAs($this->kalab)
-            ->post(route('admin.period-roles.upload'), [
-                'period_id' => $this->period->id,
+            ->get(route('admin.user-roles.template', 'csv'))
+            ->assertOk();
+        $this->actingAs($this->kalab)
+            ->get(route('admin.user-roles.template', 'xlsx'))
+            ->assertOk();
+
+        // Upload daftar staf teks dengan tanggal berlaku
+        $this->actingAs($this->kalab)
+            ->post(route('admin.user-roles.upload'), [
+                'start_date' => $activeStart,
+                'end_date' => $activeEnd,
                 'staff_text' => "STF002, Asisten Baru, asisten@test.com, Staf_Lab\n720999, Dosen Baru, dosen99@test.com, Dosen, 72",
             ])
             ->assertSessionHas('success');
 
         $this->assertDatabaseHas('user', ['id' => 'STF002', 'email' => 'asisten@test.com']);
-        $this->assertDatabaseHas('user_role', [
-            'user_id' => 'STF002',
-            'period_id' => $this->period->id,
-        ]);
+        $uploadedStafRole = UserRole::where('user_id', 'STF002')
+            ->where('role_id', $stafRole->id)
+            ->firstOrFail();
+        $this->assertSame($activeStart, $uploadedStafRole->start_date?->toDateString());
+        $this->assertSame($activeEnd, $uploadedStafRole->end_date?->toDateString());
         $this->assertDatabaseHas('user', ['id' => '720999', 'email' => 'dosen99@test.com']);
     }
 

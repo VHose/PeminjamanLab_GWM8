@@ -211,9 +211,9 @@
                                     if (isset($pendingVisitorCount)) {
                                         $pendingVisitors = $pendingVisitorCount;
                                     } else {
-                                        $pendingVisitors = \App\Models\User::where('status', 'pending')->whereNotNull('email_verified_at')->count();
+                                        $pendingVisitors = \App\Models\User::where('status', 'pending')->count();
                                     }
-                                    $isUserOrVisitorActive = request()->routeIs('admin.users.*') || request()->routeIs('admin.period-roles.*') || request()->routeIs('admin.visitor-approvals.*');
+                                    $isUserOrVisitorActive = request()->routeIs('admin.users.*') || request()->routeIs('admin.user-roles.*') || request()->routeIs('admin.visitor-approvals.*');
                                     $visitorMenuTitle = 'Persetujuan Visitor';
                                     if (auth()->user()->hasRole('Kepala_Lab', 'Admin')) {
                                         $visitorMenuTitle = 'Kelola Pengguna & Visitor';
@@ -274,7 +274,7 @@
                     @auth
                         @php
                             $formattedRoles = [];
-                            foreach (auth()->user()->getRoleNamesForPeriod() as $roleNameItem) {
+                            foreach (auth()->user()->getActiveRoleNames() as $roleNameItem) {
                                 $formattedRoles[] = str_replace('_', ' ', $roleNameItem);
                             }
                             if (!empty($formattedRoles)) {
@@ -448,9 +448,10 @@
             }
 
             var extraIds = config.extraFilterIds || [];
+            var defaultPeriodVal = config.periodId ? String($(config.periodId).attr('data-default') || '') : '';
 
             function hasAnyFilterSelected() {
-                if (config.periodId && $(config.periodId).val()) {
+                if (config.periodId && String($(config.periodId).val() || '') !== defaultPeriodVal) {
                     return true;
                 }
                 if (config.roomId && $(config.roomId).val()) {
@@ -484,7 +485,15 @@
 
             if (config.resetBtnId) {
                 $(config.resetBtnId).on('click', function () {
-                    $(allIds.join(', ')).val('');
+                    if (config.periodId) {
+                        $(config.periodId).val(defaultPeriodVal);
+                    }
+                    if (config.roomId) {
+                        $(config.roomId).val('');
+                    }
+                    for (var j = 0; j < extraIds.length; j++) {
+                        $(extraIds[j]).val('');
+                    }
                     syncResetVisibility();
                     table.draw();
                 });

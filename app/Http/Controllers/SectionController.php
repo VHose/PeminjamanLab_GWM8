@@ -77,7 +77,6 @@ class SectionController extends Controller
                 ScheduleSession::where('schedule_id', $section->id)->update([
                     'is_active' => false,
                     'note' => Schedule::DEACTIVATED_NOTE,
-                    'updated_at' => now(),
                 ]);
             });
 
@@ -178,20 +177,13 @@ class SectionController extends Controller
         $courses = Course::where('is_active', true)->with('studyProgram')->orderBy('id')->get();
         $rooms = Room::where('is_active', true)->orderBy('id')->get();
         $periods = Period::orderByDesc('is_active')->orderByDesc('start_date')->get();
-        $targetPeriodId = Period::activeId();
-        if ($section !== null && $section->period_id !== null) {
-            $targetPeriodId = $section->period_id;
-        }
 
         $lecturers = User::where('is_active', true)
-            ->where(function ($outer) use ($targetPeriodId, $section) {
-                $outer->whereHas('userRoles', function ($q) use ($targetPeriodId) {
+            ->where(function ($outer) use ($section) {
+                $outer->whereHas('userRoles', function ($q) {
                     $q->whereHas('role', function ($r) {
                         $r->whereIn('name', ['Dosen', 'Kepala_Prodi', 'Kepala_Lab']);
-                    });
-                    if ($targetPeriodId) {
-                        $q->where('period_id', $targetPeriodId);
-                    }
+                    })->activeOn(now());
                 });
 
                 if ($section && $section->user_id) {

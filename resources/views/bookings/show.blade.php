@@ -6,7 +6,7 @@
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
             <div>
                 <h1 class="h3 fw-bold mb-1">Detail Peminjaman Ruangan</h1>
-                <p class="text-secondary mb-0">Diajukan pada {{ $booking->created_at->format('d F Y, H:i') }}</p>
+                <p class="text-secondary mb-0">Diajukan pada {{ \App\Support\DateFormatter::fullDate($booking->created_at) }}, {{ $booking->created_at->format('H:i') }} WIB</p>
             </div>
             <div class="d-flex gap-2">
                 @if($canApproveKaprodi || $canApproveKalab)
@@ -16,22 +16,24 @@
             </div>
         </div>
 
-        @if($booking->type === \App\Constants\BookingType::RESCHEDULE && $booking->parent)
-            <div class="alert alert-warning mb-4">
-                <strong>Pengajuan Perubahan:</strong> Booking ini diajukan untuk mengubah jadwal dari booking sebelumnya 
-                <a href="{{ route('bookings.show', $booking->parent) }}" class="fw-bold">#{{ $booking->parent->id }}</a>.
-            </div>
-        @endif
-
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h2 class="h5 fw-bold mb-0">Informasi Peminjaman</h2>
                 <div>
                     @php
                         $statusVal = $booking->statusValue();
+                        $hasRejectedDetail = $booking->details->contains(function ($dtItem) {
+                            return $dtItem->statusValue() === \App\Enums\BookingDetailStatus::REJECTED->value;
+                        });
                     @endphp
-                    @if(in_array($statusVal, [2, 3], true))
-                        <span class="badge text-bg-success fs-6">Selesai</span>
+                    @if($statusVal === 2)
+                        @if($hasRejectedDetail)
+                            <span class="badge text-bg-warning text-dark fs-6">Diterima Sebagian</span>
+                        @else
+                            <span class="badge text-bg-success fs-6">Diterima</span>
+                        @endif
+                    @elseif($statusVal === 3)
+                        <span class="badge text-bg-danger fs-6">Ditolak</span>
                     @elseif($statusVal === 0)
                         <span class="badge text-bg-warning fs-6">Menunggu Kaprodi</span>
                     @elseif($statusVal === 1)
@@ -90,10 +92,7 @@
                                 <div>
                                     <div class="fw-semibold text-dark">{{ $att->original_name }}</div>
                                     @php
-                                        $uploadedTimeText = '-';
-                                        if ($att->created_at) {
-                                            $uploadedTimeText = $att->created_at->translatedFormat('d F Y, H:i');
-                                        }
+                                        $uploadedTimeText = \App\Support\DateFormatter::shortDateTime($att->created_at);
                                     @endphp
                                     <div class="small text-secondary">
                                         {{ $att->formatted_size }} &bull; Diunggah {{ $uploadedTimeText }}
@@ -187,7 +186,7 @@
                                         <span class="badge text-bg-warning text-dark ms-1">Antrean #{{ $meta['queue_position'] }}</span>
                                     @endif
                                 </td>
-                                <td>{{ $dt->start_datetime->translatedFormat('l, d F Y') }}</td>
+                                <td>{{ \App\Support\DateFormatter::fullDate($dt->start_datetime, true) }}</td>
                                 <td>{{ $dt->start_datetime->format('H:i') }}</td>
                                 <td>{{ $dt->end_datetime->format('H:i') }}</td>
                                 <td>
@@ -203,7 +202,7 @@
 
                                     @if($isPendingDetail && $isLocked)
                                         <div class="small text-danger mt-1">
-                                            Terkunci oleh antrean sebelumnya ({{ $meta['lock']['blocking_requester'] }}) hingga {{ $meta['lock']['locked_until']->format('d/m/Y H:i') }} WIB.
+                                            Terkunci oleh antrean sebelumnya ({{ $meta['lock']['blocking_requester'] }}) hingga {{ \App\Support\DateFormatter::shortDateTime($meta['lock']['locked_until']) }} WIB.
                                         </div>
                                     @elseif($isPendingDetail && ! $isAvail)
                                         <div class="small text-danger mt-1">

@@ -14,7 +14,7 @@ class ScheduleSession extends Model
 
     protected $table = 'schedule_session';
 
-    public $timestamps = true;
+    public $timestamps = false;
 
     public $incrementing = false;
 

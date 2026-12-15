@@ -15,7 +15,7 @@ class BookingSubmittedRequesterNotification extends Notification implements Shou
     use FormatsBookingDetails;
     use Queueable;
 
-    public function __construct(public Booking $booking)
+    public function __construct(public Booking $booking, public bool $isReschedule = false)
     {
     }
 
@@ -36,13 +36,7 @@ class BookingSubmittedRequesterNotification extends Notification implements Shou
             $statusText = 'Sedang Diproses';
         }
 
-        $bookingType = 0;
-        if ($this->booking->type !== null) {
-            $bookingType = (int) $this->booking->type;
-        }
-        $isReschedule = $bookingType === 1;
-
-        if ($isReschedule) {
+        if ($this->isReschedule) {
             $subject = "Bukti Pengajuan Ubah Jadwal Lab #{$this->booking->id}";
             $intro = 'Pengajuan perubahan jadwal/ruangan laboratorium Anda telah berhasil terkirim ke sistem dan langsung menunggu persetujuan Kepala Lab.';
         } else {

@@ -319,7 +319,6 @@ class ScheduleImport implements ToCollection
                     'password' => Hash::make('DOSEN_TEAMDOSEN_TEAM'),
                     'is_active' => true,
                     'status' => 'active',
-                    'email_verified_at' => $now,
                     'updated_at' => $now,
                     'created_at' => $now,
                 ]
@@ -349,7 +348,6 @@ class ScheduleImport implements ToCollection
                 'password' => Hash::make($userId . $userId),
                 'is_active' => true,
                 'status' => 'active',
-                'email_verified_at' => $now,
                 'updated_at' => $now,
                 'created_at' => $now,
             ]
@@ -359,8 +357,10 @@ class ScheduleImport implements ToCollection
             UserRole::updateOrInsert([
                 'user_id' => $userId,
                 'role_id' => $dosenRoleId,
-                'period_id' => $this->period->id,
-            ], []);
+            ], [
+                'start_date' => null,
+                'end_date' => null,
+            ]);
         }
 
         return $userId;

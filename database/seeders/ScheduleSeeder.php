@@ -39,7 +39,8 @@ class ScheduleSeeder extends Seeder
                 DB::table('user_role')->insertOrIgnore([
                     'user_id' => $l['id'],
                     'role_id' => $dosenRole,
-                    'period_id' => $periodId,
+                    'start_date' => null,
+                    'end_date' => null,
                 ]);
             }
             \App\Models\User::flushRoleCache();

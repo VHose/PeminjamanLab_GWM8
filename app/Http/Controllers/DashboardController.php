@@ -10,6 +10,7 @@ use App\Models\Period;
 use App\Models\Room;
 use App\Models\Schedule;
 use App\Models\StudyProgram;
+use App\Models\TemporaryUser;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -76,7 +77,7 @@ class DashboardController extends Controller
             }
         }
 
-        $isInternal = $user && $user->isInternal($period?->id);
+        $isInternal = $user && $user->isInternal();
         $targetDateStr = $date->toDateString();
         $checkInitialDay = ($period && $selectedWeek && $day >= 1 && $day <= 6);
         $selectedPeriodInt = 0;
@@ -121,10 +122,8 @@ class DashboardController extends Controller
 
         $pendingVisitorCount = 0;
         if ($user && $user->hasRole('Kepala_Lab', 'Staf_Lab', 'Admin')) {
-            User::purgeExpiredUnverifiedVisitors();
-            $pendingVisitorCount = User::where('status', 'pending')
-                ->whereNotNull('email_verified_at')
-                ->count();
+            TemporaryUser::purgeExpired();
+            $pendingVisitorCount = User::where('status', 'pending')->count();
         }
 
         $defaultCal = [];

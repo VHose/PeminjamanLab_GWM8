@@ -8,6 +8,7 @@ use App\Models\Period;
 use App\Models\Role;
 use App\Models\Room;
 use App\Models\StudyProgram;
+use App\Models\TemporaryUser;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Auth\Events\Registered;
@@ -67,7 +68,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
         UserRole::create(['user_id' => $this->kalab->id, 'role_id' => $roleKalab->id, 'period_id' => $this->period->id]);
 
@@ -78,7 +78,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
         UserRole::create(['user_id' => $this->staff->id, 'role_id' => $roleStaff->id, 'period_id' => $this->period->id]);
 
@@ -89,7 +88,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
         UserRole::create(['user_id' => $this->admin->id, 'role_id' => $roleAdmin->id, 'period_id' => $this->period->id]);
     }
@@ -111,31 +109,36 @@ class VisitorRegistrationAndApprovalTest extends TestCase
 
         Event::assertDispatched(Registered::class);
 
-        $user = User::where('email', 'budi.santoso@example.com')->first();
-        $this->assertNotNull($user);
-        $this->assertEquals('Budi Santoso', $user->name);
-        $this->assertEquals('PT Teknologi Jaya', $user->pic_or_instansi);
-        $this->assertEquals('081234567890', $user->phone);
-        $this->assertEquals('pending', $user->status);
-        $this->assertFalse($user->is_active);
-        $this->assertNull($user->email_verified_at);
+        $tempUser = TemporaryUser::where('email', 'budi.santoso@example.com')->first();
+        $this->assertNotNull($tempUser);
+        $this->assertSame('Budi Santoso', $tempUser->name);
+        $this->assertSame('PT Teknologi Jaya', $tempUser->pic_or_instansi);
+        $this->assertSame('081234567890', $tempUser->phone);
+        $this->assertNotEmpty($tempUser->ip_address);
+        $this->assertNotEmpty($tempUser->created_at);
+        $this->assertFalse($tempUser->isExpired());
+        $this->assertDatabaseMissing('user', ['email' => 'budi.santoso@example.com']);
     }
 
     public function test_unverified_visitor_cannot_access_booking_create_and_is_redirected_to_verify_notice(): void
     {
-        $visitor = User::create([
-            'id' => 'V000099',
+        TemporaryUser::create([
+            'created_at' => TemporaryUser::nextCreatedAt(),
             'name' => 'Unverified Visitor',
             'pic_or_instansi' => 'Komunitas IT',
             'email' => 'unverified@example.com',
             'password' => Hash::make('password123'),
-            'status' => 'pending',
-            'is_active' => false,
-            'email_verified_at' => null,
+            'ip_address' => '127.0.0.1',
         ]);
 
-        $response = $this->actingAs($visitor)->get(route('bookings.create'));
-        $response->assertRedirect(route('verification.notice'));
+        $loginResp = $this->post('/login', [
+            'email' => 'unverified@example.com',
+            'password' => 'password123',
+        ]);
+        $loginResp->assertRedirect(route('verification.notice'));
+        $this->assertGuest();
+
+        $this->get(route('bookings.create'))->assertRedirect(route('login'));
     }
 
     public function test_verified_visitor_with_pending_status_cannot_book_and_sees_approval_warning(): void
@@ -148,7 +151,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'pending',
             'is_active' => false,
-            'email_verified_at' => now(), // Email verified
         ]);
 
         $response = $this->actingAs($visitor)->get(route('bookings.create'));
@@ -185,7 +187,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'pending',
             'is_active' => false,
-            'email_verified_at' => now(),
         ]);
 
         // Staf Lab check
@@ -214,7 +215,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'pending',
             'is_active' => false,
-            'email_verified_at' => now(),
         ]);
 
         // Approve by Kalab
@@ -241,7 +241,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'pending',
             'is_active' => false,
-            'email_verified_at' => now(),
         ]);
 
         $rejectResp = $this->actingAs($this->staff)->post(route('admin.visitor-approvals.reject', $visitor), [
@@ -268,7 +267,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
 
         $otherUser = User::create([
@@ -278,7 +276,6 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
 
         $booking = Booking::create([

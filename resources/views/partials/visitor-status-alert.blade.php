@@ -1,12 +1,5 @@
 @if(auth()->check() && !auth()->user()->isInternal())
-    @if(!auth()->user()->hasVerifiedEmail())
-        <div class="alert alert-warning d-flex align-items-center justify-content-between mb-4 shadow-sm" role="alert">
-            <div>
-                <strong>Email Belum Terverifikasi:</strong> Silakan verifikasi alamat email Anda agar dapat mengajukan peminjaman laboratorium.
-            </div>
-            <a href="{{ route('verification.notice') }}" class="btn btn-sm btn-warning text-dark fw-semibold text-nowrap ms-3">Verifikasi Sekarang</a>
-        </div>
-    @elseif(auth()->user()->status === 'pending' || !auth()->user()->is_active)
+    @if(auth()->user()->status === 'pending' || !auth()->user()->is_active)
         <div class="alert alert-secondary d-flex align-items-center mb-4 shadow-sm" role="alert">
             <div>
                 @if(!empty($compact))

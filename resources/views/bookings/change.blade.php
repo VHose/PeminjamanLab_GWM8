@@ -36,7 +36,7 @@
                             @endphp
                             <tr>
                                 <td class="fw-bold">{{ $rbRoomLabel }}</td>
-                                <td>{{ $rb->start_datetime->format('d/m/Y') }}</td>
+                                <td>{{ \App\Support\DateFormatter::shortDate($rb->start_datetime) }}</td>
                                 <td>{{ $rb->start_datetime->format('H:i') }} - {{ $rb->end_datetime->format('H:i') }}</td>
                                 <td><span class="badge text-bg-success">Disetujui</span></td>
                             </tr>
@@ -46,10 +46,9 @@
             </div>
         </div>
 
-        <form method="post" action="{{ route('bookings.store') }}" id="changeForm">
+        <form method="post" action="{{ route('bookings.update', $booking) }}" id="changeForm">
             @csrf
-            <input type="hidden" name="type" value="change">
-            <input type="hidden" name="parent_booking_id" value="{{ $booking->id }}">
+            @method('PUT')
 
             <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-white py-3">

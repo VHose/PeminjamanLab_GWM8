@@ -6,9 +6,7 @@
         <h1 class="h3 fw-bold mb-1">Daftar Peminjaman Ruangan</h1>
     </div>
     <div class="d-flex gap-2">
-        @if(!auth()->user()->isInternal() && !auth()->user()->hasVerifiedEmail())
-            <a href="{{ route('verification.notice') }}" class="btn btn-warning">Verifikasi Email</a>
-        @elseif(!auth()->user()->isInternal() && (auth()->user()->status !== 'active' || !auth()->user()->is_active))
+        @if(!auth()->user()->isInternal() && (auth()->user()->status !== 'active' || !auth()->user()->is_active))
             <button class="btn btn-secondary" disabled title="Menunggu persetujuan akun dari Kepala Lab / Staf Lab">Menunggu Persetujuan</button>
         @else
             <a href="{{ route('bookings.create') }}" class="btn btn-primary">
@@ -25,10 +23,10 @@
         <div class="row g-2 align-items-end">
             <div class="col-md-3">
                 <label class="form-label small fw-semibold text-secondary mb-1">Periode Semester</label>
-                <select id="bookingPeriodFilter" class="form-select form-select-sm">
+                <select id="bookingPeriodFilter" class="form-select form-select-sm" data-default="{{ $defaultPeriodId }}">
                     <option value="">Semua Periode</option>
                     @foreach($allPeriods as $p)
-                        <option value="{{ $p->id }}" data-start="{{ $p->start_date->toDateString() }}" data-end="{{ $p->end_date->toDateString() }}">
+                        <option value="{{ $p->id }}" data-start="{{ $p->start_date->toDateString() }}" data-end="{{ $p->end_date->toDateString() }}" @selected((string) $defaultPeriodId !== '' && (string) $defaultPeriodId === (string) $p->id)>
                             {{ $p->name }} @if($p->is_active) (Aktif) @endif
                         </option>
                     @endforeach
@@ -51,7 +49,8 @@
                     <option value="">Semua Status</option>
                     <option value="0">Menunggu Kaprodi</option>
                     <option value="1">Menunggu Kalab</option>
-                    <option value="done">Selesai</option>
+                    <option value="2">Diterima</option>
+                    <option value="3">Ditolak</option>
                     <option value="4">Dibatalkan</option>
                 </select>
             </div>
@@ -66,6 +65,7 @@
                     <tr>
                         <th class="text-start">Peminjam</th>
                         <th class="text-start">Tujuan Kegiatan</th>
+                        <th class="text-start text-nowrap">Tanggal Pengajuan</th>
                         <th class="text-start">Ruangan & Jadwal</th>
                         <th class="text-start">Status</th>
                         <th class="text-start" style="width: 140px;">Aksi</th>
@@ -88,9 +88,41 @@
                             }
                             $rowDates = implode(',', array_keys($dateList));
                             $rowRooms = $booking->details->pluck('room_id')->unique()->join(',');
-                            $attCount = (int) ($booking->attachments_count ?? $booking->attachments?->count() ?? 0);
+                            $firstAtt = $booking->attachments?->first();
+
+                            $detailFilterCodes = [];
+                            foreach ($booking->details as $dtItem) {
+                                $dStatus = $dtItem->statusValue();
+                                if ($dStatus === \App\Enums\BookingDetailStatus::APPROVED->value) {
+                                    $detailFilterCodes['2'] = true;
+                                } elseif ($dStatus === \App\Enums\BookingDetailStatus::REJECTED->value) {
+                                    $detailFilterCodes['3'] = true;
+                                } elseif ($dStatus === \App\Enums\BookingDetailStatus::CANCELLED->value) {
+                                    $detailFilterCodes['4'] = true;
+                                } elseif ($statusVal === \App\Enums\BookingStatus::CANCELLED->value) {
+                                    $detailFilterCodes['4'] = true;
+                                } elseif ($statusVal === \App\Enums\BookingStatus::REJECTED->value) {
+                                    $detailFilterCodes['3'] = true;
+                                } elseif ($statusVal === \App\Enums\BookingStatus::PENDING_KALAB->value) {
+                                    $detailFilterCodes['1'] = true;
+                                } elseif ($statusVal === \App\Enums\BookingStatus::PENDING_KAPRODI->value) {
+                                    $detailFilterCodes['0'] = true;
+                                }
+                            }
+                            if (empty($detailFilterCodes)) {
+                                $detailFilterCodes[(string) $statusVal] = true;
+                            }
+                            $rowDetailStatuses = implode(',', array_keys($detailFilterCodes));
+
+                            $firstDetail = $booking->details->first();
+                            $bookingDateOrder = $firstDetail
+                                ? ($firstDetail->booking_date->toDateString() . ' ' . substr((string) $firstDetail->start_time, 0, 8))
+                                : '';
+                            $submittedOrder = ($booking->created_at?->format('Y-m-d H:i:s') ?? '0000-00-00 00:00:00')
+                                . '-'
+                                . str_pad((string) $booking->id, 10, '0', STR_PAD_LEFT);
                         @endphp
-                        <tr data-dates="{{ $rowDates }}" data-rooms="{{ $rowRooms }}" data-status="{{ $statusVal }}">
+                        <tr data-dates="{{ $rowDates }}" data-rooms="{{ $rowRooms }}" data-status="{{ $statusVal }}" data-detail-statuses="{{ $rowDetailStatuses }}">
                             <td class="text-start">
                                 <div class="fw-bold">{{ $booking->pic_name ?? $booking->requester_name }}</div>
                                 @if($isInternalUser && $booking->user)
@@ -99,42 +131,77 @@
                             </td>
                             <td class="text-start" style="max-width: 240px;">
                                 <div class="text-truncate" style="max-width: 230px;" title="{{ $booking->purpose }}">{{ Str::limit($booking->purpose, 50) }}</div>
-                                @if($attCount > 0)
-                                    <span class="badge text-bg-light border text-secondary mt-1">{{ $attCount }} Lampiran</span>
+                                @if($firstAtt)
+                                    <div class="mt-1">
+                                        <a href="{{ route('bookings.attachments.show', [$booking, $firstAtt]) }}" target="_blank" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 py-0 px-2" title="Lihat Lampiran: {{ $firstAtt->original_name }}" aria-label="Lihat Lampiran">
+                                            @include('partials.icon', ['name' => 'paperclip', 'size' => 13])
+                                            <span>Lihat Lampiran</span>
+                                        </a>
+                                    </div>
                                 @endif
                             </td>
-                            <td class="text-start">
-                                @foreach($booking->details->take(2) as $dt)
+                            <td class="text-start text-nowrap" data-order="{{ $submittedOrder }}">
+                                @if($booking->created_at)
+                                    <div class="fw-semibold">{{ \App\Support\DateFormatter::shortDate($booking->created_at) }}</div>
+                                    <div class="small text-muted">{{ $booking->created_at->format('H:i') }} WIB</div>
+                                @else
+                                    <span class="text-muted">-</span>
+                                @endif
+                            </td>
+                            <td class="text-start" data-order="{{ $bookingDateOrder }}">
+                                @foreach($booking->details as $dt)
                                     @php
                                         if ($dt->room) {
                                             $dtRoomLabel = $dt->room->labelWithCapacity();
                                         } else {
-                                            $dtRoomLabel = $dt->room_id ?? '';
+                                            $dtRoomLabel = $dt->room_id ?? '-';
                                         }
-                                        $dtRowClass = 'mb-1';
-                                        if ($loop->last) {
-                                            $dtRowClass = '';
+                                        $dtRowClass = $loop->last ? '' : 'mb-2';
+                                    @endphp
+                                    <div class="{{ $dtRowClass }}">
+                                        <div class="fw-semibold text-nowrap">{{ $dtRoomLabel }}</div>
+                                        <div class="small text-muted text-nowrap">({{ \App\Support\DateFormatter::shortDate($dt->start_datetime) }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</div>
+                                    </div>
+                                @endforeach
+                            </td>
+                            <td class="text-start text-nowrap">
+                                @forelse($booking->details as $dt)
+                                    @php
+                                        $dStatusVal = $dt->statusValue();
+                                        $dtRowClass = $loop->last ? '' : 'mb-2';
+                                        if ($dStatusVal === \App\Enums\BookingDetailStatus::APPROVED->value) {
+                                            $dtStatusText = 'Diterima';
+                                            $dtStatusClass = 'text-success';
+                                        } elseif ($dStatusVal === \App\Enums\BookingDetailStatus::REJECTED->value) {
+                                            $dtStatusText = 'Ditolak';
+                                            $dtStatusClass = 'text-danger';
+                                        } elseif ($dStatusVal === \App\Enums\BookingDetailStatus::CANCELLED->value) {
+                                            $dtStatusText = 'Dibatalkan';
+                                            $dtStatusClass = 'text-secondary';
+                                        } elseif ($statusVal === \App\Enums\BookingStatus::CANCELLED->value) {
+                                            $dtStatusText = 'Dibatalkan';
+                                            $dtStatusClass = 'text-secondary';
+                                        } elseif ($statusVal === \App\Enums\BookingStatus::REJECTED->value) {
+                                            $dtStatusText = 'Ditolak';
+                                            $dtStatusClass = 'text-danger';
+                                        } elseif ($statusVal === \App\Enums\BookingStatus::PENDING_KALAB->value) {
+                                            $dtStatusText = 'Menunggu Kalab';
+                                            $dtStatusClass = 'text-primary';
+                                        } elseif ($statusVal === \App\Enums\BookingStatus::PENDING_KAPRODI->value) {
+                                            $dtStatusText = 'Menunggu Kaprodi';
+                                            $dtStatusClass = 'text-dark';
+                                        } else {
+                                            $dtStatusText = 'Menunggu';
+                                            $dtStatusClass = 'text-dark';
                                         }
                                     @endphp
                                     <div class="{{ $dtRowClass }}">
-                                        <span class="fw-semibold">{{ $dtRoomLabel }}</span>
-                                        <span class="small text-muted text-nowrap">({{ $dt->start_datetime->format('d/m/Y') }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</span>
+                                        <div class="fw-semibold text-nowrap {{ $dtStatusClass }}">{{ $dtStatusText }}</div>
+                                        <div class="small invisible user-select-none" aria-hidden="true">&nbsp;</div>
                                     </div>
-                                @endforeach
-                                @if($booking->details->count() > 2)
-                                    <span class="badge text-bg-light border text-secondary mt-1">+{{ $booking->details->count() - 2 }} ruangan lainnya</span>
-                                @endif
-                            </td>
-                            <td class="text-start text-nowrap">
-                                @if(in_array($statusVal, [2, 3], true))
-                                    <span class="badge text-bg-success">Selesai</span>
-                                @elseif($statusVal === 0)
-                                    <span class="badge text-bg-warning">Menunggu Kaprodi</span>
-                                @elseif($statusVal === 1)
-                                    <span class="badge text-bg-primary">Menunggu Kalab</span>
-                                @else
-                                    <span class="badge text-bg-secondary">Dibatalkan</span>
-                                @endif
+                                @empty
+                                    <span class="fw-semibold text-secondary">{{ $booking->status_label }}</span>
+                                @endforelse
                             </td>
                             <td class="text-start text-nowrap">
                                 <div class="d-inline-flex gap-1 align-items-center">
@@ -164,9 +231,9 @@
 <script>
 $(document).ready(function() {
     const table = window.initAppDataTable('#bookingsTable', {
-        order: [],
+        order: [[2, 'desc']],
         columnDefs: [
-            { orderable: false, targets: [1, 2, 3, 4] }
+            { orderable: false, targets: [1, 4, 5] }
         ]
     }, function(rowNode) {
         if (!window.matchesPeriodAndRoomFilter(rowNode, '#bookingPeriodFilter', '#bookingRoomFilter')) {
@@ -176,8 +243,11 @@ $(document).ready(function() {
         const statusVal = $('#bookingStatusFilter').val();
         if (statusVal !== '') {
             const rowStatus = rowNode.getAttribute('data-status') || '';
-            if (statusVal === 'done') {
-                if (rowStatus !== '2' && rowStatus !== '3') return false;
+            const detailStatuses = (rowNode.getAttribute('data-detail-statuses') || '').split(',').filter(Boolean);
+            if (statusVal === '2' || statusVal === '3') {
+                if (!detailStatuses.includes(statusVal) && rowStatus !== statusVal) {
+                    return false;
+                }
             } else if (rowStatus !== statusVal) {
                 return false;
             }

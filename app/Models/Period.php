@@ -87,11 +87,6 @@ class Period extends Model
         return $this->hasMany(Schedule::class, 'period_id');
     }
 
-    public function userRoles(): HasMany
-    {
-        return $this->hasMany(UserRole::class, 'period_id');
-    }
-
     public function weekCalendar(): array
     {
         $holidays = [];
@@ -410,8 +405,6 @@ class Period extends Model
                     'start_time' => $schedule->start_time,
                     'end_time' => $schedule->end_time,
                     'note' => $sessionNote,
-                    'created_at' => now(),
-                    'updated_at' => now(),
                 ];
 
                 $createdCount++;
@@ -465,7 +458,6 @@ class Period extends Model
             ->update([
                 'is_active' => false,
                 'note' => $holidayNote,
-                'updated_at' => now(),
             ]);
     }
 

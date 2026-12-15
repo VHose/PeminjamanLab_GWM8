@@ -5,9 +5,9 @@ namespace App\Http\Controllers;
 use App\Http\Requests\AdminResetPasswordRequest;
 use App\Http\Requests\StoreAdminUserRequest;
 use App\Models\ActivityLog;
-use App\Models\Period;
 use App\Models\Role;
 use App\Models\StudyProgram;
+use App\Models\TemporaryUser;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Http\RedirectResponse;
@@ -19,24 +19,17 @@ class AdminUserController extends Controller
 {
     public function index(Request $request): View
     {
-        User::purgeExpiredUnverifiedVisitors();
+        TemporaryUser::purgeExpired();
 
         $canManageUsers = $request->user()->hasRole('Admin', 'Kepala_Lab');
+        $requestedTab = (string) $request->input('tab', '');
 
         if (! $canManageUsers) {
             $activeTab = 'visitors';
-        } elseif ($request->input('tab') === 'visitors') {
+        } elseif ($requestedTab === 'visitors') {
             $activeTab = 'visitors';
         } else {
             $activeTab = 'users';
-        }
-
-        $allPeriods = Period::orderByDesc('start_date')->get();
-        $activePeriodId = Period::where('is_active', true)->value('id') ?? $allPeriods->first()?->id;
-        $selectedPeriodId = $request->query('period_id', $activePeriodId);
-        $selectedPeriod = Period::find($selectedPeriodId) ?? $allPeriods->first();
-        if ($selectedPeriod) {
-            $selectedPeriodId = $selectedPeriod->id;
         }
 
         $search = $request->query('search');
@@ -50,11 +43,7 @@ class AdminUserController extends Controller
             if ($activeTab === 'users') {
                 $userSearch = $search;
             }
-            $users = $this->getFilteredInternalUsers(
-                $request,
-                $userSearch,
-                $selectedPeriodId
-            );
+            $users = $this->getFilteredInternalUsers($request, $userSearch);
         }
 
         $visitorSearch = null;
@@ -63,12 +52,11 @@ class AdminUserController extends Controller
         }
         $visitorUsers = $this->getFilteredVisitorUsers($request, $visitorSearch);
 
-        $pendingVisitorBadgeCount = User::where('status', 'pending')
-            ->whereNotNull('email_verified_at')
-            ->count();
+        $pendingVisitorBadgeCount = User::where('status', 'pending')->count();
 
         $allRoles = Role::orderBy('id')->get();
         $studyPrograms = StudyProgram::orderBy('id')->get();
+        $isCurrentUserAdmin = $request->user()->hasRole('Admin');
 
         return view('admin.users.index', compact(
             'canManageUsers',
@@ -76,12 +64,9 @@ class AdminUserController extends Controller
             'users',
             'visitorUsers',
             'pendingVisitorBadgeCount',
-            'allPeriods',
-            'selectedPeriod',
-            'selectedPeriodId',
-            'activePeriodId',
             'allRoles',
             'studyPrograms',
+            'isCurrentUserAdmin',
             'search',
             'roleFilter',
             'prodiFilter',
@@ -89,38 +74,34 @@ class AdminUserController extends Controller
         ));
     }
 
-    private function getFilteredInternalUsers(Request $request, ?string $search, ?int $selectedPeriodId)
+    private function getFilteredInternalUsers(Request $request, ?string $search)
     {
-        $query = User::with(['studyProgram', 'userRoles.role'])
-            ->whereNotNull('email_verified_at');
+        $query = User::with(['studyProgram', 'userRoles.role']);
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
+            $query->where(function ($q) use ($search): void {
                 $q->where('id', 'like', "%{$search}%")
-                  ->orWhere('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('phone', 'like', "%{$search}%")
-                  ->orWhereHas('studyProgram', function ($sq) use ($search) {
-                      $sq->where('name', 'like', "%{$search}%");
-                  });
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhereHas('studyProgram', function ($sq) use ($search): void {
+                        $sq->where('name', 'like', "%{$search}%");
+                    });
             });
         }
 
         $roleFilter = $request->query('role_id');
         if ($roleFilter) {
             if ($roleFilter === 'visitor') {
-                $query->whereDoesntHave('userRoles', function ($q) use ($selectedPeriodId) {
-                    $q->where('period_id', $selectedPeriodId)
-                      ->whereHas('role', function ($rq) {
-                          $rq->where('name', '!=', 'Visitor');
-                      });
+                $query->whereDoesntHave('userRoles', function ($q): void {
+                    $q->activeOn(now())
+                        ->whereHas('role', function ($rq): void {
+                            $rq->where('name', '!=', 'Visitor');
+                        });
                 });
             } else {
-                $query->whereHas('userRoles', function ($q) use ($selectedPeriodId, $roleFilter) {
-                    $q->where('role_id', $roleFilter)
-                      ->where(function ($sub) use ($selectedPeriodId) {
-                          $sub->where('period_id', $selectedPeriodId)->orWhereNull('period_id');
-                      });
+                $query->whereHas('userRoles', function ($q) use ($roleFilter): void {
+                    $q->where('role_id', $roleFilter)->activeOn(now());
                 });
             }
         }
@@ -141,13 +122,12 @@ class AdminUserController extends Controller
     private function getFilteredVisitorUsers(Request $request, ?string $search)
     {
         $query = User::query()
-            ->whereNotNull('email_verified_at')
-            ->where(function ($q) {
-                $q->whereHas('roles', function ($r) {
+            ->where(function ($q): void {
+                $q->whereHas('roles', function ($r): void {
                     $r->where('name', 'Visitor');
                 })
-                  ->orWhere('id', 'like', 'V%')
-                  ->orWhereNotNull('pic_or_instansi');
+                    ->orWhere('id', 'like', 'V%')
+                    ->orWhereNotNull('pic_or_instansi');
             });
 
         $status = $request->input('status');
@@ -157,12 +137,12 @@ class AdminUserController extends Controller
 
         if ($search !== null && trim($search) !== '') {
             $term = trim($search);
-            $query->where(function ($q) use ($term) {
+            $query->where(function ($q) use ($term): void {
                 $q->where('id', 'like', "%{$term}%")
-                  ->orWhere('name', 'like', "%{$term}%")
-                  ->orWhere('email', 'like', "%{$term}%")
-                  ->orWhere('phone', 'like', "%{$term}%")
-                  ->orWhere('pic_or_instansi', 'like', "%{$term}%");
+                    ->orWhere('name', 'like', "%{$term}%")
+                    ->orWhere('email', 'like', "%{$term}%")
+                    ->orWhere('phone', 'like', "%{$term}%")
+                    ->orWhere('pic_or_instansi', 'like', "%{$term}%");
             });
         }
 
@@ -175,36 +155,39 @@ class AdminUserController extends Controller
     public function store(StoreAdminUserRequest $request): RedirectResponse
     {
         $data = $request->validated();
-        $activePeriodId = Period::where('is_active', true)->value('id');
 
         $user = User::create([
             'id' => $data['id'],
-            'study_program_id' => $data['study_program_id'] ?? null,
+            'study_program_id' => ! empty($data['study_program_id']) ? $data['study_program_id'] : '00',
             'name' => $data['name'],
             'email' => $data['email'],
             'phone' => $data['phone'] ?? null,
             'password' => Hash::make($data['password']),
             'is_active' => true,
             'status' => 'active',
-            'email_verified_at' => now(),
         ]);
 
         $roleId = $request->input('role_id');
-        if ($roleId && $activePeriodId) {
-            UserRole::firstOrCreate([
-                'user_id' => $user->id,
-                'role_id' => $roleId,
-                'period_id' => $activePeriodId,
-            ]);
-        } elseif ($activePeriodId) {
-            $adminRole = Role::where('name', 'Admin')->first();
-            if ($adminRole) {
-                UserRole::firstOrCreate([
+        if ($roleId) {
+            $role = Role::find($roleId);
+        } elseif ($request->user()->hasRole('Admin')) {
+            $role = Role::where('name', 'Admin')->first();
+        } else {
+            $role = Role::where('name', 'Visitor')->first();
+        }
+
+        if ($role) {
+            $requiresDates = UserRole::requiresTenureDates($role->name);
+            UserRole::updateOrCreate(
+                [
                     'user_id' => $user->id,
-                    'role_id' => $adminRole->id,
-                    'period_id' => $activePeriodId,
-                ]);
-            }
+                    'role_id' => $role->id,
+                ],
+                [
+                    'start_date' => $requiresDates ? $data['start_date'] : null,
+                    'end_date' => $requiresDates ? $data['end_date'] : null,
+                ]
+            );
         }
 
         ActivityLog::record(

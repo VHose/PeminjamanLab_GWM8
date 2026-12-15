@@ -66,7 +66,7 @@
                                 @if($booking->requester)
                                     <div class="small text-muted text-break">{{ $booking->requester->email }}</div>
                                 @endif
-                                <div class="small text-secondary">{{ $booking->created_at?->format('d/m/Y H:i') }}</div>
+                                <div class="small text-secondary">{{ \App\Support\DateFormatter::shortDateTime($booking->created_at) }}</div>
                                 @if($isKaprodi && $isKalab)
                                     @if($bStatusVal === 0)
                                         <span class="badge text-bg-light border text-secondary mt-1">Tahap Kaprodi</span>
@@ -77,11 +77,17 @@
                             </td>
                             <td style="max-width: 260px;">
                                 <div class="text-truncate" style="max-width: 250px;" title="{{ $booking->purpose }}">{{ Str::limit($booking->purpose, 55) }}</div>
-                                @if($booking->type === \App\Constants\BookingType::RESCHEDULE && $booking->notes)
-                                    <div class="small text-danger text-truncate mt-1" style="max-width: 250px;">Alasan: {{ $booking->notes }}</div>
+                                @if($booking->decision_note)
+                                    <div class="small text-danger text-truncate mt-1" style="max-width: 250px;">Catatan: {{ $booking->decision_note }}</div>
                                 @endif
                                 @if($booking->attachments && $booking->attachments->isNotEmpty())
-                                    <span class="badge text-bg-light border text-secondary mt-1">Lihat Lampiran di Detail</span>
+                                    @php $firstAtt = $booking->attachments->first(); @endphp
+                                    <div class="mt-1">
+                                        <a href="{{ route('bookings.attachments.show', [$booking, $firstAtt]) }}" target="_blank" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 py-0 px-2" title="Lihat Lampiran: {{ $firstAtt->original_name }}" aria-label="Lihat Lampiran">
+                                            @include('partials.icon', ['name' => 'paperclip', 'size' => 13])
+                                            <span>Lihat Lampiran</span>
+                                        </a>
+                                    </div>
                                 @endif
                             </td>
                             <td>
@@ -99,14 +105,14 @@
                                     @endphp
                                     <div class="{{ $rowClass }}">
                                         <span class="fw-semibold">{{ $roomLabel }}</span>
-                                        <span class="small text-muted text-nowrap">({{ $dt->start_datetime->format('d/m/Y') }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</span>
+                                        <span class="small text-muted text-nowrap">({{ \App\Support\DateFormatter::shortDate($dt->start_datetime) }}, {{ $dt->start_datetime->format('H:i') }}-{{ $dt->end_datetime->format('H:i') }})</span>
                                     </div>
                                 @endforeach
                                 @if($booking->details->count() > 2)
                                     <span class="badge text-bg-light border text-secondary mt-1">+{{ $booking->details->count() - 2 }} ruangan lainnya</span>
                                 @endif
                                 @if($qMeta['has_lock'] && $qMeta['locked_until'])
-                                    <div><span class="badge text-bg-danger mt-1">Terkunci Antrean s/d {{ $qMeta['locked_until']->format('d/m H:i') }}</span></div>
+                                    <div><span class="badge text-bg-danger mt-1">Terkunci Antrean s/d {{ \App\Support\DateFormatter::shortDateTime($qMeta['locked_until'], false) }}</span></div>
                                 @elseif(($qMeta['max_queue'] ?? 1) > 1)
                                     <div><span class="badge text-bg-warning text-dark mt-1">Antrean #{{ $qMeta['max_queue'] }}</span></div>
                                 @endif

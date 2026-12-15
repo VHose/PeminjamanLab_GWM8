@@ -51,7 +51,7 @@
                         $logSortTs = \Carbon\Carbon::parse($log->created_at)->format('Y-m-d H:i:s');
                     @endphp
                     <tr data-action="{{ $log->action }}" data-date="{{ $logDateIso }}">
-                        <td class="small text-secondary text-start" data-order="{{ $logSortTs }}">{{ \Carbon\Carbon::parse($log->created_at)->format('d/m/Y H:i:s') }}</td>
+                        <td class="small text-secondary text-start" data-order="{{ $logSortTs }}">{{ \App\Support\DateFormatter::shortDateTime($log->created_at, true, true) }}</td>
                         <td class="text-start">
                             @if($log->user)
                                 <span class="fw-semibold">{{ $log->user->name }}</span>

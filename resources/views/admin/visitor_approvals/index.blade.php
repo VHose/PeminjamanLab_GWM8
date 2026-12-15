@@ -57,15 +57,7 @@
                             </div>
                         </td>
                         <td class="text-center">
-                            @if($user->email_verified_at)
-                                <span class="badge text-bg-success" title="Diverifikasi pada {{ $user->email_verified_at->format('d/m/Y H:i') }}">
-                                    Verified
-                                </span>
-                            @else
-                                <span class="badge text-bg-secondary">
-                                    Unverified
-                                </span>
-                            @endif
+                            <span class="badge text-bg-success">Verified</span>
                         </td>
                         <td class="text-center">
                             @if($user->status === 'pending')
@@ -83,7 +75,7 @@
                             $createdDisplay = '-';
                             if ($user->created_at) {
                                 $createdOrder = $user->created_at->format('Y-m-d H:i:s');
-                                $createdDisplay = $user->created_at->format('d/m/Y H:i');
+                                $createdDisplay = \App\Support\DateFormatter::shortDateTime($user->created_at);
                             }
                         @endphp
                         <td class="small text-secondary" data-order="{{ $createdOrder }}">

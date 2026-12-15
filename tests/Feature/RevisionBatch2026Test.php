@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Constants\BookingType;
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
 use App\Enums\ScheduleType;
@@ -14,6 +13,7 @@ use App\Models\Room;
 use App\Models\Schedule;
 use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
+use App\Models\TemporaryUser;
 use App\Models\User;
 use App\Models\UserRole;
 use Carbon\Carbon;
@@ -106,7 +106,6 @@ class RevisionBatch2026Test extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
 
         UserRole::create([
@@ -466,11 +465,13 @@ class RevisionBatch2026Test extends TestCase
             'password_confirmation' => 'password123',
         ])->assertRedirect(route('verification.notice'));
 
-        $pendingUser = User::where('email', 'linux@rev.test')->firstOrFail();
+        $pendingUser = TemporaryUser::where('email', 'linux@rev.test')->firstOrFail();
+        $this->assertDatabaseMissing('user', ['email' => 'linux@rev.test']);
+
         $verifyUrl = URL::temporarySignedRoute(
             'verification.verify',
             now()->addMinutes(1440),
-            ['id' => $pendingUser->id, 'hash' => sha1($pendingUser->email)]
+            ['id' => $pendingUser->verificationRouteId(), 'hash' => sha1($pendingUser->email)]
         );
 
         // Sebelum diverifikasi: tidak muncul di daftar visitor maupun badge pending
@@ -478,11 +479,14 @@ class RevisionBatch2026Test extends TestCase
             ->assertOk()
             ->assertDontSee('Calon Visitor 24 Jam');
 
-        // Lewat 25 jam -> link verifikasi ditolak & akun dihapus otomatis
+        \Illuminate\Support\Facades\Auth::logout();
+
+        // Lewat 25 jam -> link verifikasi ditolak & data temporary dihapus otomatis
         Carbon::setTestNow(Carbon::parse('2026-12-02 11:00:00'));
 
-        $this->actingAs($pendingUser)->get($verifyUrl)
+        $this->get($verifyUrl)
             ->assertRedirect(route('register'));
+        $this->assertDatabaseMissing('temporary_user', ['email' => 'linux@rev.test']);
         $this->assertDatabaseMissing('user', ['email' => 'linux@rev.test']);
 
         // Bisa mendaftar ulang dengan email yang sama setelah sesi 24 jam habis
@@ -494,12 +498,14 @@ class RevisionBatch2026Test extends TestCase
             'password' => 'password123',
             'password_confirmation' => 'password123',
         ])->assertRedirect(route('verification.notice'));
-        $this->assertDatabaseHas('user', ['email' => 'linux@rev.test', 'name' => 'Calon Visitor Baru']);
+        $this->assertDatabaseHas('temporary_user', ['email' => 'linux@rev.test', 'name' => 'Calon Visitor Baru']);
 
-        // Pastikan command scheduler users:purge-unverified juga berjalan bersih
-        DB::table('user')->where('email', 'linux@rev.test')->update(['created_at' => now()->subHours(25)]);
+        // Pastikan command scheduler users:purge-unverified juga membersihkan tabel temporary_user
+        DB::table('temporary_user')
+            ->where('email', 'linux@rev.test')
+            ->update(['created_at' => now()->subHours(25)->format('Y-m-d H:i:s.u')]);
         Artisan::call('users:purge-unverified');
-        $this->assertDatabaseMissing('user', ['email' => 'linux@rev.test']);
+        $this->assertDatabaseMissing('temporary_user', ['email' => 'linux@rev.test']);
 
         Carbon::setTestNow();
     }

@@ -9,7 +9,6 @@ enum BookingStatus: int
     case APPROVED = 2;
     case REJECTED = 3;
     case CANCELLED = 4;
-    case CHANGE_REQUESTED = 5;
 
     public const PENDING_KAPRODI = self::PENDING_PRODI;
     public const PENDING_KALAB = self::PENDING_LAB;
@@ -19,10 +18,9 @@ enum BookingStatus: int
         return match ($this) {
             self::PENDING_PRODI => 'Menunggu Kaprodi',
             self::PENDING_LAB => 'Menunggu Kalab',
-            self::APPROVED => 'Selesai',
-            self::REJECTED => 'Selesai',
+            self::APPROVED => 'Diterima',
+            self::REJECTED => 'Ditolak',
             self::CANCELLED => 'Dibatalkan',
-            self::CHANGE_REQUESTED => 'Perubahan Diajukan',
         };
     }
 }

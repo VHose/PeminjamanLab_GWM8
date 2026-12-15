@@ -182,7 +182,6 @@ class InitialDataSeeder extends Seeder
                     'study_program_id' => $u['study_program_id'],
                     'name' => $u['name'],
                     'email' => $u['email'],
-                    'email_verified_at' => $now,
                     'pic_or_instansi' => $u['role'] === 'Visitor' ? 'Universitas / Mahasiswa' : null,
                     'password' => $u['role'] === 'Dosen' ? Hash::make($u['id'] . $u['id']) : $defaultPassword,
                     'is_active' => true,
@@ -192,12 +191,81 @@ class InitialDataSeeder extends Seeder
                 ]
             );
 
-            if (isset($roles[$u['role']]) && $periodId) {
-                DB::table('user_role')->insertOrIgnore([
-                    'user_id' => $u['id'],
-                    'role_id' => $roles[$u['role']],
-                    'period_id' => $periodId,
-                ]);
+            if (isset($roles[$u['role']])) {
+                $isTenureRole = in_array($u['role'], ['Kepala_Lab', 'Kepala_Prodi', 'Staf_Lab'], true);
+                DB::table('user_role')->updateOrInsert(
+                    [
+                        'user_id' => $u['id'],
+                        'role_id' => $roles[$u['role']],
+                    ],
+                    [
+                        'start_date' => $isTenureRole ? '2026-01-01' : null,
+                        'end_date' => $isTenureRole ? '2027-12-31' : null,
+                    ]
+                );
+            }
+        }
+
+        // 6. Akun Asisten / Staf Laboratorium Aktif (1 Juli 2026 s/d 31 Januari 2027)
+        $staffRoster = [
+            ['id' => '2372065', 'name' => 'Kevin Yudo Permata'],
+            ['id' => '2372020', 'name' => 'Denzel Xavier Sugiarta'],
+            ['id' => '2372068', 'name' => 'Indri Mahalani Simamora'],
+            ['id' => '2472011', 'name' => 'Dominic Xaviera'],
+            ['id' => '2572021', 'name' => 'Nicolas Elnathan'],
+            ['id' => '2372055', 'name' => 'Bryant Marvel Lim'],
+            ['id' => '2472052', 'name' => 'Hans Maulana Budiputra'],
+            ['id' => '2372012', 'name' => 'Rachel Apriyani'],
+            ['id' => '2572001', 'name' => 'Joshua Christopher Gunawan'],
+            ['id' => '2572022', 'name' => 'Vincentcius Helke Palar'],
+            ['id' => '2472026', 'name' => 'Valentino Hose'],
+            ['id' => '2472013', 'name' => 'Javier Leander Wijaya'],
+            ['id' => '2372045', 'name' => 'Joshua Christian Benedict'],
+            ['id' => '2472033', 'name' => 'Josephine Andrea Sanjaya'],
+            ['id' => '2572011', 'name' => 'Justin Gabriel Kristianto'],
+            ['id' => '2572027', 'name' => 'Silalahi, Lorenzo Julio Pardamean'],
+            ['id' => '2373003', 'name' => 'Revel Valerian'],
+            ['id' => '2373008', 'name' => 'Jeremia Dylan Utomo'],
+            ['id' => '2573032', 'name' => 'Manuputy, Vazya Georgia Marchelia'],
+            ['id' => '2573004', 'name' => 'Stephanie Angelina Setiawan'],
+            ['id' => '2573003', 'name' => 'Jonathan Sebastian Donny'],
+            ['id' => '2473012', 'name' => 'Kenneth Hansel'],
+        ];
+
+        $stafLabRoleId = $roles['Staf_Lab'] ?? null;
+        foreach ($staffRoster as $staff) {
+            $nrp = $staff['id'];
+            $prodiCode = substr($nrp, 2, 2);
+            if (! in_array($prodiCode, ['72', '73', '79'], true)) {
+                $prodiCode = '00';
+            }
+
+            DB::table('user')->updateOrInsert(
+                ['id' => $nrp],
+                [
+                    'study_program_id' => $prodiCode,
+                    'name' => $staff['name'],
+                    'email' => "{$nrp}@maranatha.ac.id",
+                    'pic_or_instansi' => null,
+                    'password' => Hash::make($nrp . $nrp),
+                    'is_active' => true,
+                    'status' => 'active',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]
+            );
+
+            if ($stafLabRoleId !== null) {
+                DB::table('user_role')->updateOrInsert(
+                    [
+                        'user_id' => $nrp,
+                        'role_id' => $stafLabRoleId,
+                    ],
+                    [
+                        'start_date' => '2026-07-01',
+                        'end_date' => '2027-01-31',
+                    ]
+                );
             }
         }
 

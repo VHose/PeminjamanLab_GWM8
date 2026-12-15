@@ -2,9 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Role;
+use App\Models\TemporaryUser;
 use App\Models\User;
-use App\Models\UserRole;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -13,6 +12,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class AuthController extends Controller
@@ -29,15 +29,20 @@ class AuthController extends Controller
             'password' => ['required'],
         ]);
 
-        $candidate = User::where('email', $credentials['email'])->first();
-        $wasExpiredUnverified = $candidate !== null && $candidate->isExpiredUnverifiedVisitor();
+        TemporaryUser::purgeExpired();
 
-        User::purgeExpiredUnverifiedVisitors();
+        $normalizedEmail = strtolower(trim((string) $credentials['email']));
 
-        if ($wasExpiredUnverified && ! User::where('email', $credentials['email'])->exists()) {
-            return back()->withErrors([
-                'email' => 'Masa verifikasi email (24 jam) telah berakhir sehingga pendaftaran akun dibatalkan otomatis. Silakan daftar ulang.',
-            ])->onlyInput('email');
+        $pendingTemp = TemporaryUser::where('email', $normalizedEmail)->first();
+        if ($pendingTemp !== null) {
+            if (Hash::check((string) $credentials['password'], $pendingTemp->password)) {
+                $request->session()->put('pending_verification_email', $pendingTemp->email);
+
+                return redirect()->route('verification.notice')->with(
+                    'warning',
+                    'Email Anda belum diverifikasi. Segera cek kotak masuk/spam email Anda — tautan verifikasi hanya berlaku 24 jam sejak pendaftaran.'
+                );
+            }
         }
 
         if (! Auth::attempt($credentials, $request->boolean('remember'))) {
@@ -56,7 +61,12 @@ class AuthController extends Controller
 
     public function registerStore(Request $request): RedirectResponse
     {
-        User::purgeExpiredUnverifiedVisitors();
+        TemporaryUser::purgeExpired();
+
+        $normalizedEmail = strtolower(trim((string) $request->input('email', '')));
+        if ($normalizedEmail !== '') {
+            $request->merge(['email' => $normalizedEmail]);
+        }
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
@@ -73,36 +83,51 @@ class AuthController extends Controller
             'password.min' => 'Kata sandi minimal 8 karakter.',
         ]);
 
-        $visitorRole = Role::query()->firstOrCreate(['name' => 'Visitor']);
+        if (TemporaryUser::where('email', $data['email'])->exists()) {
+            throw ValidationException::withMessages([
+                'email' => 'Alamat email ini sudah didaftarkan dan sedang menunggu verifikasi (berlaku 24 jam). Silakan periksa kotak masuk atau folder spam email Anda.',
+            ]);
+        }
+
+        $ipAddress = (string) ($request->ip() ?? '127.0.0.1');
+
+        $cutoff = now()->subSeconds(TemporaryUser::IP_COOLDOWN_SECONDS)->format('Y-m-d H:i:s.u');
+        $hasRecentIpAttempt = TemporaryUser::where('ip_address', $ipAddress)
+            ->where('created_at', '>', $cutoff)
+            ->exists();
+
+        $pendingIpCount = TemporaryUser::where('ip_address', $ipAddress)->count();
+
+        if ($hasRecentIpAttempt || $pendingIpCount >= TemporaryUser::MAX_PENDING_PER_IP) {
+            throw ValidationException::withMessages([
+                'email' => 'Terlalu banyak percobaan pendaftaran dari alamat IP yang sama dalam waktu singkat. Silakan tunggu beberapa saat atau selesaikan verifikasi email sebelumnya.',
+            ]);
+        }
 
         $instansi = trim((string) ($data['pic_or_instansi'] ?? ''));
         if ($instansi === '') {
             $instansi = 'Umum / Eksternal';
         }
 
-        $user = User::create([
-            'id' => User::generateVisitorId(),
+        $tempUser = TemporaryUser::create([
+            'created_at' => TemporaryUser::nextCreatedAt(),
             'name' => $data['name'],
             'pic_or_instansi' => $instansi,
             'email' => $data['email'],
             'phone' => $data['phone'] ?? null,
             'password' => Hash::make($data['password']),
-            'status' => 'pending',
-            'is_active' => false,
-            'email_verified_at' => null,
+            'ip_address' => $ipAddress,
         ]);
 
-        UserRole::create([
-            'user_id' => $user->id,
-            'role_id' => $visitorRole->id,
-            'period_id' => null,
-        ]);
+        $tempUser->hitResendCooldown();
+        event(new Registered($tempUser));
 
-        event(new Registered($user));
+        $request->session()->put('pending_verification_email', $tempUser->email);
 
-        Auth::login($user);
-
-        return redirect()->route('verification.notice');
+        return redirect()->route('verification.notice')->with(
+            'success',
+            'Pendaftaran berhasil! Segera cek kotak masuk atau folder spam email Anda. Tautan verifikasi hanya berlaku 24 jam (jika lewat dari itu Anda harus daftar ulang).'
+        );
     }
 
     public function destroy(Request $request): RedirectResponse

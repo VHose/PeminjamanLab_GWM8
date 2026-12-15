@@ -2,7 +2,8 @@
 
 namespace App\Models;
 
-use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -11,11 +12,9 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Log;
 
-class User extends Authenticatable implements MustVerifyEmail
+class User extends Authenticatable
 {
     use HasFactory, Notifiable;
-
-    public const EXPIRED_VISITOR_HOURS = 24;
 
     protected $table = 'user';
 
@@ -28,7 +27,6 @@ class User extends Authenticatable implements MustVerifyEmail
         'study_program_id',
         'name',
         'email',
-        'email_verified_at',
         'phone',
         'pic_or_instansi',
         'password',
@@ -50,19 +48,9 @@ class User extends Authenticatable implements MustVerifyEmail
     protected function casts(): array
     {
         return [
-            'email_verified_at' => 'datetime',
             'is_active' => 'boolean',
             'password' => 'hashed',
         ];
-    }
-
-    protected static function booted(): void
-    {
-        static::creating(function (User $user) {
-            if ($user->status !== 'pending' && is_null($user->email_verified_at)) {
-                $user->email_verified_at = now();
-            }
-        });
     }
 
     public function studyProgram(): BelongsTo
@@ -73,7 +61,7 @@ class User extends Authenticatable implements MustVerifyEmail
     public function roles(): BelongsToMany
     {
         return $this->belongsToMany(Role::class, 'user_role', 'user_id', 'role_id')
-            ->withPivot('period_id');
+            ->withPivot(['start_date', 'end_date']);
     }
 
     public function userRoles(): HasMany
@@ -98,7 +86,7 @@ class User extends Authenticatable implements MustVerifyEmail
 
     private static int $roleCacheGeneration = 0;
 
-    private array $cachedRoleNamesByPeriod = [];
+    private array $cachedRoleNamesByDate = [];
 
     private int $cachedRoleNamesGen = -1;
 
@@ -109,7 +97,7 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function refresh()
     {
-        $this->cachedRoleNamesByPeriod = [];
+        $this->cachedRoleNamesByDate = [];
 
         return parent::refresh();
     }
@@ -119,60 +107,56 @@ class User extends Authenticatable implements MustVerifyEmail
         return Period::activeId();
     }
 
-    public function activeRoles(?int $periodId = null)
+    public function activeRoles(?CarbonInterface $onDate = null): BelongsToMany
     {
-        $targetPeriodId = $periodId ?? $this->activePeriodId();
+        $dateStr = ($onDate ?? Carbon::now())->toDateString();
 
-        $query = $this->belongsToMany(Role::class, 'user_role', 'user_id', 'role_id')
-            ->withPivot('period_id');
+        return $this->belongsToMany(Role::class, 'user_role', 'user_id', 'role_id')
+            ->withPivot(['start_date', 'end_date'])
+            ->where(function ($outer) use ($dateStr): void {
+                $outer->where('role.name', 'Admin')
+                    ->orWhere(function ($dated) use ($dateStr): void {
+                        $dated->where(function ($s) use ($dateStr): void {
+                            $s->whereNull('user_role.start_date')
+                                ->orWhereDate('user_role.start_date', '<=', $dateStr);
+                        })->where(function ($e) use ($dateStr): void {
+                            $e->whereNull('user_role.end_date')
+                                ->orWhereDate('user_role.end_date', '>=', $dateStr);
+                        });
+                    });
+            });
+    }
 
-        if ($targetPeriodId !== null) {
-            $query->wherePivot('period_id', $targetPeriodId);
+    public function getActiveRoleNames(?CarbonInterface $onDate = null): array
+    {
+        if ($this->cachedRoleNamesGen !== self::$roleCacheGeneration) {
+            $this->cachedRoleNamesByDate = [];
+            $this->cachedRoleNamesGen = self::$roleCacheGeneration;
         }
 
-        return $query;
+        if (! $this->is_active && $this->status === 'rejected') {
+            return [];
+        }
+
+        $dateStr = ($onDate ?? Carbon::now())->toDateString();
+
+        if (! array_key_exists($dateStr, $this->cachedRoleNamesByDate)) {
+            $this->cachedRoleNamesByDate[$dateStr] = $this->activeRoles($onDate)
+                ->pluck('role.name')
+                ->all();
+        }
+
+        return $this->cachedRoleNamesByDate[$dateStr];
     }
 
     public function getRoleNamesForPeriod(?int $periodId = null): array
     {
-        if ($this->cachedRoleNamesGen !== self::$roleCacheGeneration) {
-            $this->cachedRoleNamesByPeriod = [];
-            $this->cachedRoleNamesGen = self::$roleCacheGeneration;
-        }
-
-        $targetPeriodId = $periodId ?? $this->activePeriodId();
-        if ($targetPeriodId === null) {
-            $cacheKey = 'all';
-        } else {
-            $cacheKey = (string) $targetPeriodId;
-        }
-
-        if (! array_key_exists($cacheKey, $this->cachedRoleNamesByPeriod)) {
-            $names = $this->activeRoles($targetPeriodId)
-                ->pluck('role.name')
-                ->all();
-
-            if ($targetPeriodId !== null && $this->is_active && ! in_array('Admin', $names, true)) {
-                $activePeriodHasAdmin = UserRole::where('period_id', $targetPeriodId)
-                    ->whereHas('role', function ($r) {
-                        $r->where('name', 'Admin');
-                    })
-                    ->exists();
-
-                if (! $activePeriodHasAdmin && $this->roles()->where('role.name', 'Admin')->exists()) {
-                    $names[] = 'Admin';
-                }
-            }
-
-            $this->cachedRoleNamesByPeriod[$cacheKey] = $names;
-        }
-
-        return $this->cachedRoleNamesByPeriod[$cacheKey];
+        return $this->getActiveRoleNames();
     }
 
     public function hasActiveRole(string ...$roleNames): bool
     {
-        $assignedNames = $this->getRoleNamesForPeriod();
+        $assignedNames = $this->getActiveRoleNames();
 
         foreach ($roleNames as $roleName) {
             if (in_array($roleName, $assignedNames, true)) {
@@ -194,7 +178,7 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function isInternal(?int $periodId = null): bool
     {
-        foreach ($this->getRoleNamesForPeriod($periodId) as $name) {
+        foreach ($this->getActiveRoleNames() as $name) {
             if ($name !== 'Visitor') {
                 return true;
             }
@@ -224,28 +208,28 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab');
     }
 
-    public function sendEmailVerificationNotification(): void
-    {
-        $this->notify(new \App\Notifications\QueuedVerifyEmailNotification);
-        static::scheduleQueueWorker();
-    }
-
     public function sendPasswordResetNotification($token): void
     {
         $this->notify(new \App\Notifications\QueuedResetPasswordNotification($token));
         static::scheduleQueueWorker();
     }
 
+    public static function activeRoleHolders(string $roleName, ?CarbonInterface $onDate = null)
+    {
+        $targetDate = $onDate ?? Carbon::now();
+
+        return static::where('is_active', true)
+            ->whereHas('userRoles', function ($q) use ($roleName, $targetDate): void {
+                $q->whereHas('role', function ($rq) use ($roleName): void {
+                    $rq->where('name', $roleName);
+                })->activeOn($targetDate);
+            })
+            ->get();
+    }
+
     public static function activePeriodRoleHolders(string $roleName)
     {
-        $activePeriodId = Period::activeId();
-
-        return static::whereHas('roles', function ($q) use ($roleName, $activePeriodId) {
-            $q->where('name', $roleName);
-            if ($activePeriodId) {
-                $q->where('user_role.period_id', $activePeriodId);
-            }
-        })->get();
+        return static::activeRoleHolders($roleName);
     }
 
     public static function scheduleQueueWorker(): void
@@ -295,46 +279,5 @@ class User extends Authenticatable implements MustVerifyEmail
         }
 
         return 'V' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
-    }
-
-    public function isExpiredUnverifiedVisitor(): bool
-    {
-        if ($this->isInternal()) {
-            return false;
-        }
-
-        if ($this->hasVerifiedEmail()) {
-            return false;
-        }
-
-        if ($this->created_at === null) {
-            return false;
-        }
-
-        return $this->created_at->lte(now()->subHours(self::EXPIRED_VISITOR_HOURS));
-    }
-
-    public static function purgeExpiredUnverifiedVisitors(): int
-    {
-        $expiredIds = static::query()
-            ->whereNull('email_verified_at')
-            ->where('created_at', '<=', now()->subHours(self::EXPIRED_VISITOR_HOURS))
-            ->whereDoesntHave('bookings')
-            ->whereDoesntHave('schedules')
-            ->whereDoesntHave('userRoles', function ($q) {
-                $q->whereHas('role', function ($rq) {
-                    $rq->where('name', '!=', 'Visitor');
-                });
-            })
-            ->pluck('id')
-            ->all();
-
-        if (empty($expiredIds)) {
-            return 0;
-        }
-
-        UserRole::whereIn('user_id', $expiredIds)->delete();
-
-        return static::whereIn('id', $expiredIds)->delete();
     }
 }

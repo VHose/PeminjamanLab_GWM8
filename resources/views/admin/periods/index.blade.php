@@ -38,15 +38,15 @@
                             <span class="fw-bold">{{ $p->name }}</span>
                         </td>
                         <td>
-                            {{ $p->start_date->format('d/m/Y') }} - {{ $p->end_date->format('d/m/Y') }}
+                            {{ \App\Support\DateFormatter::shortDate($p->start_date) }} - {{ \App\Support\DateFormatter::shortDate($p->end_date) }}
                             <div class="small text-secondary">{{ $p->start_date->translatedFormat('l') }}</div>
                         </td>
                         <td>
                             @if($p->uts_start && $p->uts_end)
                                 <div class="d-inline-block text-center lh-sm">
-                                    <div>{{ $p->uts_start->format('d/m/Y') }}</div>
+                                    <div>{{ \App\Support\DateFormatter::shortDate($p->uts_start) }}</div>
                                     <div class="text-secondary">-</div>
-                                    <div>{{ $p->uts_end->format('d/m/Y') }}</div>
+                                    <div>{{ \App\Support\DateFormatter::shortDate($p->uts_end) }}</div>
                                 </div>
                             @else
                                 <span class="text-muted">-</span>
@@ -55,9 +55,9 @@
                         <td>
                             @if($p->uas_start && $p->uas_end)
                                 <div class="d-inline-block text-center lh-sm">
-                                    <div>{{ $p->uas_start->format('d/m/Y') }}</div>
+                                    <div>{{ \App\Support\DateFormatter::shortDate($p->uas_start) }}</div>
                                     <div class="text-secondary">-</div>
-                                    <div>{{ $p->uas_end->format('d/m/Y') }}</div>
+                                    <div>{{ \App\Support\DateFormatter::shortDate($p->uas_end) }}</div>
                                 </div>
                             @else
                                 <span class="text-muted">-</span>

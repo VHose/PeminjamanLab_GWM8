@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
-use App\Constants\BookingType;
 use App\Enums\ScheduleType;
 use App\Models\Booking;
 use App\Models\BookingDetail;
@@ -148,28 +147,20 @@ class BookingFlowTest extends TestCase
             'password' => Hash::make('password'),
         ]);
 
-        // Role Dosen aktif di periode aktif
+        // Role Dosen aktif permanen (tanpa masa berlaku)
         UserRole::create([
             'user_id' => $user->id,
             'role_id' => $roleDosen->id,
-            'period_id' => $this->period->id,
+            'start_date' => null,
+            'end_date' => null,
         ]);
 
-        // Role Kalab di periode lama yang tidak aktif
-        $oldPeriod = Period::create([
-            'name' => 'Genap 2025/2026',
-            'start_date' => '2026-02-09',
-            'end_date' => '2026-06-26',
-            'uts_start' => '2026-04-06',
-            'uts_end' => '2026-04-17',
-            'uas_start' => '2026-06-15',
-            'uas_end' => '2026-06-26',
-            'is_active' => false,
-        ]);
+        // Role Kalab dengan masa jabatan yang sudah kedaluwarsa
         UserRole::create([
             'user_id' => $user->id,
             'role_id' => $roleKalab->id,
-            'period_id' => $oldPeriod->id,
+            'start_date' => now()->subMonths(3)->toDateString(),
+            'end_date' => now()->subDay()->toDateString(),
         ]);
 
         $this->assertTrue($user->hasActiveRole('Dosen'));
@@ -201,7 +192,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Valentino Hose',
             'purpose' => 'Seminar AI',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::PENDING_KAPRODI,
             'submitted_at' => now(),
         ]);
@@ -272,7 +262,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Existing Dosen',
             'purpose' => 'Existing Event',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::APPROVED,
             'submitted_at' => now(),
         ]);
@@ -289,7 +278,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Valentino Hose',
             'purpose' => 'Bentrok Event',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::PENDING_KALAB,
             'submitted_at' => now(),
         ]);
@@ -365,7 +353,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Valentino Hose',
             'purpose' => 'Kegiatan Jauh',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::APPROVED,
             'submitted_at' => now(),
         ]);
@@ -388,7 +375,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Valentino Hose',
             'purpose' => 'Kegiatan Mepet',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::APPROVED,
             'submitted_at' => now(),
         ]);
@@ -417,7 +403,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Valentino Hose',
             'purpose' => 'Kegiatan Terlantar',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::PENDING_KAPRODI,
             'submitted_at' => now()->subDays(2),
         ]);
@@ -447,7 +432,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Antrian 1',
             'purpose' => 'P1',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::PENDING_KAPRODI,
             'submitted_at' => now()->subHours(2),
         ]);
@@ -465,7 +449,6 @@ class BookingFlowTest extends TestCase
             'pic_phone' => '08123456789',
             'requester_name' => 'Antrian 2',
             'purpose' => 'P2',
-            'type' => BookingType::NEW_BOOKING,
             'status' => BookingStatus::PENDING_KAPRODI,
             'submitted_at' => now()->subHour(),
         ]);

@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Constants\BookingType;
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
 use App\Models\Booking;
@@ -13,6 +12,7 @@ use App\Models\PeriodHoliday;
 use App\Models\Role;
 use App\Models\Room;
 use App\Models\StudyProgram;
+use App\Models\TemporaryUser;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,6 +20,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class ComprehensiveSeniorQaTest extends TestCase
@@ -127,7 +128,6 @@ class ComprehensiveSeniorQaTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
 
         UserRole::create([
@@ -251,7 +251,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             'password_confirmation' => 'password123',
         ])->assertSessionHasErrors(['name', 'email']);
 
-        // Valid: Semua input valid -> Akun V000002 terbuat dengan status pending & belum verifikasi email
+        // Valid: Semua input valid -> Tersimpan di tabel temporary_user dulu hingga link verifikasi diklik
         $respValid = $this->post('/register', [
             'name' => 'Visitor Valid Baru',
             'pic_or_instansi' => 'UKM Robotika',
@@ -262,15 +262,41 @@ class ComprehensiveSeniorQaTest extends TestCase
         ]);
         $respValid->assertRedirect(route('verification.notice'));
 
+        $tempCreated = TemporaryUser::where('email', 'robotika@qa.test')->firstOrFail();
+        $this->assertDatabaseMissing('user', ['email' => 'robotika@qa.test']);
+
+        $verifyUrl = URL::temporarySignedRoute(
+            'verification.verify',
+            now()->addMinutes(1440),
+            ['id' => $tempCreated->verificationRouteId(), 'hash' => sha1($tempCreated->email)]
+        );
+        $this->get($verifyUrl)->assertRedirect();
+
+        $this->assertDatabaseMissing('temporary_user', ['email' => 'robotika@qa.test']);
         $created = User::where('email', 'robotika@qa.test')->firstOrFail();
         $this->assertSame('V000002', $created->id);
         $this->assertSame('pending', $created->status);
         $this->assertFalse($created->is_active);
-        $this->assertNull($created->email_verified_at);
     }
 
     public function test_visitor_booking_access_four_state_truth_table(): void
     {
+        // State 1: Belum verifikasi email (hanya berada di temporary_user) -> percobaan login diarahkan ke verification.notice
+        TemporaryUser::create([
+            'created_at' => TemporaryUser::nextCreatedAt(),
+            'name' => 'Matrix Temp Visitor',
+            'pic_or_instansi' => 'Komunitas IT',
+            'email' => 'matrix-unverified@qa.test',
+            'password' => Hash::make('password123'),
+            'ip_address' => '127.0.0.1',
+        ]);
+        $this->post('/login', [
+            'email' => 'matrix-unverified@qa.test',
+            'password' => 'password123',
+        ])->assertRedirect(route('verification.notice'));
+        $this->assertGuest();
+
+        // State 2: Email SUDAH verifikasi & Akun PENDING -> Redirect ke bookings.index (warning)
         $v = User::create([
             'id' => 'V000099',
             'name' => 'Matrix Visitor',
@@ -279,17 +305,9 @@ class ComprehensiveSeniorQaTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'pending',
             'is_active' => false,
-            'email_verified_at' => null,
         ]);
-        $v->forceFill(['email_verified_at' => null])->save();
-        UserRole::create(['user_id' => $v->id, 'role_id' => $this->roleVisitor->id, 'period_id' => null]);
+        UserRole::create(['user_id' => $v->id, 'role_id' => $this->roleVisitor->id, 'start_date' => null, 'end_date' => null]);
 
-        // State 1: Email BELUM verifikasi & Akun PENDING -> Redirect ke verification.notice
-        $this->actingAs($v)->get(route('bookings.create'))
-            ->assertRedirect(route('verification.notice'));
-
-        // State 2: Email SUDAH verifikasi & Akun PENDING -> Redirect ke bookings.index (warning)
-        $v->forceFill(['email_verified_at' => now()])->save();
         $this->actingAs($v->fresh())->get(route('bookings.create'))
             ->assertRedirect(route('bookings.index'))
             ->assertSessionHas('warning');
@@ -475,7 +493,6 @@ class ComprehensiveSeniorQaTest extends TestCase
 
         $booking = Booking::create([
             'user_id' => $this->visitor->id,
-            'type' => BookingType::NEW_BOOKING,
             'pic_name' => 'Visitor QA',
             'pic_phone' => '081234567890',
             'purpose' => 'Pelatihan Multi Lab',
@@ -526,39 +543,32 @@ class ComprehensiveSeniorQaTest extends TestCase
         // Non-owner mencoba membatalkan -> 403
         $this->actingAs($this->dosen)->post(route('bookings.cancel', $booking))->assertForbidden();
 
-        // Owner mengajukan Reschedule (Ubah Jadwal) H-5 -> Masuk PENDING_KALAB langsung
+        // Owner mengajukan Reschedule (Ubah Jadwal) H-5 -> Edit di booking yang sama, slot lama diganti & status kembali PENDING_KALAB
         $newDate = $this->nextValidBookingDate(7);
-        $this->actingAs($this->visitor)->post(route('bookings.store'), [
-            'type' => 'change',
-            'parent_booking_id' => $booking->id,
+        $this->actingAs($this->visitor)->put(route('bookings.update', $booking), [
             'notes' => 'Perubahan tanggal narasumber',
             'slots' => [
                 ['room_id' => 'PROG1', 'date' => $newDate, 'start' => '13:00', 'end' => '15:00'],
             ],
         ])->assertRedirect();
 
-        $rescheduleBooking = Booking::where('parent_booking_id', $booking->id)->firstOrFail();
-        $this->assertSame(BookingType::RESCHEDULE, (int) $rescheduleBooking->type);
-        $this->assertSame(BookingStatus::PENDING_KALAB, $rescheduleBooking->status);
-
-        // Saat Kalab menyetujui reschedule, booking induk otomatis DIBATALKAN
-        $rescheduleDetail = $rescheduleBooking->details()->firstOrFail();
-        \Illuminate\Support\Facades\DB::table('booking_detail')
-            ->where('booking_id', $rescheduleBooking->id)
-            ->update(['booking_date' => $newDate]);
-        $rescheduleDetail = $rescheduleBooking->details()->firstOrFail();
+        $booking->refresh();
+        $this->assertSame(BookingStatus::PENDING_KALAB, $booking->status);
+        $this->assertCount(1, $booking->details);
+        $rescheduleDetail = $booking->details()->firstOrFail();
+        $this->assertSame('PROG1', $rescheduleDetail->room_id);
+        $this->assertSame($newDate, $rescheduleDetail->booking_date->toDateString());
 
         $this->actingAs($this->kalab)->post(route('approvals.decideKalabDetail', $rescheduleDetail), [
             'status' => 'approved',
         ])->assertRedirect();
 
-        $this->assertSame(BookingStatus::APPROVED, $rescheduleBooking->fresh()->status);
-        $this->assertSame(BookingStatus::CANCELLED, $booking->fresh()->status);
+        $this->assertSame(BookingStatus::APPROVED, $booking->fresh()->status);
 
-        // Owner membatalkan reschedule sebelum H-2 -> Berhasil CANCELLED
-        $this->actingAs($this->visitor)->post(route('bookings.cancel', $rescheduleBooking))
+        // Owner membatalkan sebelum H-2 -> Berhasil CANCELLED
+        $this->actingAs($this->visitor)->post(route('bookings.cancel', $booking))
             ->assertRedirect();
-        $this->assertSame(BookingStatus::CANCELLED, $rescheduleBooking->fresh()->status);
+        $this->assertSame(BookingStatus::CANCELLED, $booking->fresh()->status);
     }
 
     /* =========================================================================
@@ -705,16 +715,15 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->assertTrue($newPeriod->is_active);
         $this->assertFalse($this->period->fresh()->is_active);
 
-        // Peran Admin & staf periode sebelumnya otomatis disamakan pada periode baru tanpa kehilangan akses Admin
+        // Peran tidak terikat periode semester: Admin & Kalab tetap aktif otomatis pada periode baru
         $this->assertDatabaseHas('user_role', [
             'user_id' => $this->admin->id,
             'role_id' => $this->roleAdmin->id,
-            'period_id' => $newPeriod->id,
+            'start_date' => null,
+            'end_date' => null,
         ]);
-        $this->assertDatabaseHas('user_role', [
-            'user_id' => $this->kalab->id,
-            'period_id' => $newPeriod->id,
-        ]);
+        $this->assertTrue($this->admin->fresh()->hasActiveRole('Admin'));
+        $this->assertTrue($this->kalab->fresh()->hasActiveRole('Kepala_Lab'));
         $this->actingAs($this->admin->fresh())->get(route('admin.periods.index'))->assertOk();
 
         // Tambah hari libur valid & uji penolakan hari libur yang tumpang tindih
@@ -786,16 +795,29 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->actingAs($this->admin)->post(route('admin.users.toggle', $dsn99))->assertRedirect();
         $this->assertFalse($dsn99->fresh()->is_active);
 
-        // Update peran multi-role pada periode aktif
-        $this->actingAs($this->kalab)->put(route('admin.period-roles.update-user', [$this->period->id, $dsn99->id]), [
+        // Update peran multi-role berbasis tanggal masa jabatan
+        $kaprodiStart = now()->subDay()->toDateString();
+        $kaprodiEnd = now()->addMonths(6)->toDateString();
+
+        $this->actingAs($this->kalab)->put(route('admin.user-roles.update-user', $dsn99), [
             'role_ids' => [$this->roleDosen->id, $this->roleKaprodi->id],
+            'role_dates' => [
+                $this->roleKaprodi->id => [
+                    'start_date' => $kaprodiStart,
+                    'end_date' => $kaprodiEnd,
+                ],
+            ],
         ])->assertRedirect();
 
         $assignedRoleIds = UserRole::where('user_id', $dsn99->id)
-            ->where('period_id', $this->period->id)
             ->pluck('role_id')
             ->all();
         $this->assertEqualsCanonicalizing([$this->roleDosen->id, $this->roleKaprodi->id], $assignedRoleIds);
+        $kaprodiRow = UserRole::where('user_id', $dsn99->id)
+            ->where('role_id', $this->roleKaprodi->id)
+            ->firstOrFail();
+        $this->assertSame($kaprodiStart, $kaprodiRow->start_date?->toDateString());
+        $this->assertSame($kaprodiEnd, $kaprodiRow->end_date?->toDateString());
     }
 
     /* =========================================================================
@@ -877,7 +899,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertSee('Tab Pengguna')
             ->assertSee('Tab Visitor')
             ->assertDontSee('Centang peran yang dimiliki pengguna ini untuk periode')
-            ->assertSee('targets: [3, 4, 5, 6]', false);
+            ->assertSee('targets: [1, 2, 3]', false);
 
         // 5. Master Data: tab terpadu Ruangan Lab, Mata Kuliah & Program Studi + single sidebar link
         $roomsPage = $this->actingAs($this->admin)->get(route('master.index', 'rooms'));
@@ -1455,7 +1477,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertSessionHas('error');
         $this->assertTrue($this->period->fresh()->is_active);
 
-        // Mengaktifkan periode baru yang hanya punya dosen (belum ada Admin/Kalab) otomatis menyamakan peran awal
+        // Mengaktifkan periode baru tidak memutus jabatan struktural Admin/Kalab (jabatan terpisah dari periode)
         $otherPeriod = Period::create([
             'name' => '2026/2027 Pendek',
             'start_date' => '2027-07-05',
@@ -1466,11 +1488,6 @@ class ComprehensiveSeniorQaTest extends TestCase
             'uas_end' => '2027-08-27',
             'is_active' => false,
         ]);
-        UserRole::create([
-            'user_id' => $this->dosen->id,
-            'role_id' => $this->roleDosen->id,
-            'period_id' => $otherPeriod->id,
-        ]);
 
         $this->actingAs($this->admin)->post(route('admin.periods.toggle', $otherPeriod))
             ->assertRedirect()
@@ -1480,12 +1497,8 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->assertDatabaseHas('user_role', [
             'user_id' => $this->admin->id,
             'role_id' => $this->roleAdmin->id,
-            'period_id' => $otherPeriod->id,
         ]);
-        $this->assertDatabaseHas('user_role', [
-            'user_id' => $this->kalab->id,
-            'period_id' => $otherPeriod->id,
-        ]);
+        $this->assertTrue($this->kalab->fresh()->hasActiveRole('Kepala_Lab'));
 
         // Akses Admin tetap aman dan halaman periode tetap bisa diakses (serta tombol Aktifkan tersedia pada periode nonaktif)
         $this->actingAs($this->admin->fresh())->get(route('admin.periods.index'))
@@ -1493,10 +1506,10 @@ class ComprehensiveSeniorQaTest extends TestCase
             ->assertSee('title="Aktifkan"', false);
     }
 
-    public function test_booking_history_shows_selesai_and_staff_books_without_approval(): void
+    public function test_booking_history_shows_per_room_status_and_staff_books_without_approval(): void
     {
-        $this->assertSame('Selesai', BookingStatus::APPROVED->label());
-        $this->assertSame('Selesai', BookingStatus::REJECTED->label());
+        $this->assertSame('Diterima', BookingStatus::APPROVED->label());
+        $this->assertSame('Ditolak', BookingStatus::REJECTED->label());
         $this->assertSame('Disetujui', BookingDetailStatus::APPROVED->label());
         $this->assertSame('Ditolak', BookingDetailStatus::REJECTED->label());
 
@@ -1517,28 +1530,27 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->assertSame(BookingStatus::APPROVED, $staffBooking->status);
         $this->assertSame(BookingDetailStatus::APPROVED, $staffBooking->details()->firstOrFail()->status);
 
-        // Staf_Lab ubah jadwal (reschedule) juga langsung disetujui & membatalkan booking lama
+        // Staf_Lab ubah jadwal (reschedule) langsung disetujui & mengganti slot di booking yang sama
         $newWeekday = $this->nextValidBookingDate(6);
-        $this->actingAs($this->staff)->post(route('bookings.store'), [
-            'type' => 'change',
-            'parent_booking_id' => $staffBooking->id,
+        $this->actingAs($this->staff)->put(route('bookings.update', $staffBooking), [
             'notes' => 'Geser waktu maintenance',
             'slots' => [
                 ['room_id' => 'PROG1', 'date' => $newWeekday, 'start' => '13:00', 'end' => '15:00'],
             ],
         ])->assertRedirect();
 
-        $rescheduledStaffBooking = Booking::where('parent_booking_id', $staffBooking->id)->firstOrFail();
-        $this->assertSame(BookingStatus::APPROVED, $rescheduledStaffBooking->status);
-        $this->assertSame(BookingStatus::CANCELLED, $staffBooking->fresh()->status);
+        $staffBooking->refresh();
+        $this->assertSame(BookingStatus::APPROVED, $staffBooking->status);
+        $this->assertSame('PROG1', $staffBooking->details()->firstOrFail()->room_id);
+        $this->assertSame($newWeekday, $staffBooking->details()->firstOrFail()->booking_date->toDateString());
 
-        // 2. Riwayat Peminjaman hanya menampilkan status "Selesai" (tanpa "Disetujui" / "Ditolak"),
-        //    sedangkan pada Detail tabel ruangan tetap menampilkan "Disetujui" dan "Ditolak" per ruangan
+        // 2. Riwayat Peminjaman menampilkan status per baris ruangan (Diterima / Ditolak) tanpa label Selesai & tanpa background warna badge,
+        //    sedangkan pada Detail header menampilkan Diterima Sebagian / Ditolak (bukan Selesai)
         $partialBooking = Booking::create([
             'user_id' => $this->visitor->id,
             'pic_name' => 'Visitor Parsial',
             'pic_phone' => '081234567899',
-            'purpose' => 'Uji Status Selesai Parsial',
+            'purpose' => 'Uji Status Ruangan Parsial',
             'status' => BookingStatus::APPROVED,
         ]);
         $partialBooking->details()->create([
@@ -1560,7 +1572,7 @@ class ComprehensiveSeniorQaTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Visitor Ditolak',
             'pic_phone' => '081234567888',
-            'purpose' => 'Uji Status Selesai Ditolak',
+            'purpose' => 'Uji Status Ruangan Ditolak Semua',
             'status' => BookingStatus::REJECTED,
         ]);
         $rejectedBooking->details()->create([
@@ -1573,17 +1585,25 @@ class ComprehensiveSeniorQaTest extends TestCase
 
         $indexResp = $this->actingAs($this->admin)->get(route('bookings.index'));
         $indexResp->assertOk()
-            ->assertSee('value="done">Selesai</option>', false)
-            ->assertSee('<span class="badge text-bg-success">Selesai</span>', false)
-            ->assertDontSee('<option value="2">Disetujui</option>', false)
-            ->assertDontSee('<option value="3">Ditolak</option>', false)
-            ->assertDontSee('<span class="badge text-bg-success">Disetujui</span>', false)
-            ->assertDontSee('<span class="badge text-bg-danger">Ditolak</span>', false);
+            ->assertDontSee('value="done">Selesai</option>', false)
+            ->assertSee('<option value="2">Diterima</option>', false)
+            ->assertSee('<option value="3">Ditolak</option>', false)
+            ->assertDontSee('<span class="badge text-bg-success">Selesai</span>', false)
+            ->assertDontSee('<span class="badge text-bg-success">', false)
+            ->assertDontSee('<span class="badge text-bg-danger">', false)
+            ->assertSee('>Diterima</div>', false)
+            ->assertSee('>Ditolak</div>', false);
 
         $detailResp = $this->actingAs($this->admin)->get(route('bookings.show', $partialBooking));
         $detailResp->assertOk()
-            ->assertSee('<span class="badge text-bg-success fs-6">Selesai</span>', false)
+            ->assertSee('Diterima Sebagian')
+            ->assertDontSee('<span class="badge text-bg-success fs-6">Selesai</span>', false)
             ->assertSee('<span class="badge bg-success">Disetujui</span>', false)
             ->assertSee('<span class="badge bg-danger">Ditolak</span>', false);
+
+        $rejectedDetailResp = $this->actingAs($this->admin)->get(route('bookings.show', $rejectedBooking));
+        $rejectedDetailResp->assertOk()
+            ->assertSee('<span class="badge text-bg-danger fs-6">Ditolak</span>', false)
+            ->assertDontSee('>Selesai<', false);
     }
 }

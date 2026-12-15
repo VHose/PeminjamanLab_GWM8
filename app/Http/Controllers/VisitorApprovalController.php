@@ -22,10 +22,6 @@ class VisitorApprovalController extends Controller
 
     public function approve(Request $request, User $user): RedirectResponse
     {
-        if (! $user->hasVerifiedEmail()) {
-            return back()->with('error', 'Akun visitor belum memverifikasi email sehingga belum dapat disetujui.');
-        }
-
         $user->update([
             'status' => 'active',
             'is_active' => true,

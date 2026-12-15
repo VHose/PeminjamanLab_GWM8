@@ -72,7 +72,6 @@ class StaffBookingRemovalAndKalabOverrideTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
         UserRole::create(['user_id' => $this->kalab->id, 'role_id' => $roleKalab->id, 'period_id' => $this->period->id]);
 
@@ -83,7 +82,6 @@ class StaffBookingRemovalAndKalabOverrideTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
         UserRole::create(['user_id' => $this->staff->id, 'role_id' => $roleStaff->id, 'period_id' => $this->period->id]);
 
@@ -177,7 +175,6 @@ class StaffBookingRemovalAndKalabOverrideTest extends TestCase
             'password' => Hash::make('password123'),
             'status' => 'active',
             'is_active' => true,
-            'email_verified_at' => now(),
         ]);
         UserRole::create(['user_id' => $visitor->id, 'role_id' => $roleVisitor->id, 'period_id' => $this->period->id]);
 
