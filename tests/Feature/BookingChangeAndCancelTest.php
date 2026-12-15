@@ -130,14 +130,21 @@ class BookingChangeAndCancelTest extends TestCase
 
         $response->assertRedirect();
 
+        // Slot lama tetap terkunci APPROVED sementara pengajuan ubah jadwal menjadi child booking PENDING_KALAB.
         $parent->refresh();
-        $this->assertEquals(BookingStatus::PENDING_KALAB, $parent->status);
-        $this->assertEquals('Budi Budiman', $parent->pic_name);
-        $this->assertEquals('08123456789', $parent->pic_phone);
-        $this->assertEquals('Workshop UI/UX', $parent->purpose);
-        $this->assertEquals('Pindah hari karena ada agenda prodi mendadak.', $parent->decision_note);
+        $this->assertEquals(BookingStatus::APPROVED, $parent->status);
         $this->assertCount(1, $parent->details);
-        $this->assertEquals($newDate, $parent->details->first()->booking_date->toDateString());
-        $this->assertEquals('10:00:00', $parent->details->first()->start_time);
+        $this->assertEquals(BookingDetailStatus::APPROVED, $parent->details->first()->status);
+
+        $reschedule = $parent->activePendingReschedule();
+        $this->assertNotNull($reschedule);
+        $this->assertEquals(BookingStatus::PENDING_KALAB, $reschedule->status);
+        $this->assertEquals('Budi Budiman', $reschedule->pic_name);
+        $this->assertEquals('08123456789', $reschedule->pic_phone);
+        $this->assertEquals('Workshop UI/UX', $reschedule->purpose);
+        $this->assertEquals('Pindah hari karena ada agenda prodi mendadak.', $reschedule->decision_note);
+        $this->assertCount(1, $reschedule->details);
+        $this->assertEquals($newDate, $reschedule->details->first()->booking_date->toDateString());
+        $this->assertEquals('10:00:00', $reschedule->details->first()->start_time);
     }
 }

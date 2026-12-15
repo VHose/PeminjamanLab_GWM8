@@ -16,6 +16,38 @@
             </div>
         </div>
 
+        @if($booking->parent)
+            <div class="alert alert-info border shadow-sm mb-4 small">
+                <div class="fw-bold mb-1">
+                    Pengajuan Perubahan Jadwal untuk <a href="{{ route('bookings.show', $booking->parent) }}" class="alert-link">Peminjaman #{{ $booking->parent->id }}</a>
+                </div>
+                @if($booking->statusValue() === \App\Enums\BookingStatus::PENDING_KALAB->value)
+                    <div>Jadwal lama tetap terkunci dan aktif sampai Kepala Lab menyetujui perubahan ini. Jika pengajuan ini ditolak atau dibatalkan, jadwal lama tetap berlaku.</div>
+                @elseif($booking->statusValue() === \App\Enums\BookingStatus::APPROVED->value)
+                    <div>Perubahan jadwal telah disetujui. Slot lama pada Peminjaman #{{ $booking->parent->id }} telah dilepas otomatis.</div>
+                @elseif($booking->statusValue() === \App\Enums\BookingStatus::REJECTED->value)
+                    <div>Permohonan perubahan ini ditolak. Jadwal lama pada <a href="{{ route('bookings.show', $booking->parent) }}" class="alert-link">Peminjaman #{{ $booking->parent->id }}</a> tetap berlaku dan tidak berubah.</div>
+                @endif
+                @if($booking->parent->details->isNotEmpty())
+                    <div class="mt-2 pt-2 border-top border-info border-opacity-25">
+                        <span class="fw-semibold">Jadwal asal:</span>
+                        @foreach($booking->parent->details as $pdt)
+                            <span class="text-dark">{{ $pdt->room ? $pdt->room->labelWithCapacity() : $pdt->room_id }} ({{ \App\Support\DateFormatter::shortDate($pdt->start_datetime) }}, {{ $pdt->start_datetime->format('H:i') }}-{{ $pdt->end_datetime->format('H:i') }})</span>@if(!$loop->last); @endif
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+        @endif
+
+        @if(!empty($activeReschedule))
+            <div class="alert alert-warning border shadow-sm mb-4 small d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <strong>Perubahan Jadwal Sedang Diproses:</strong> Peminjaman ini memiliki permohonan ubah jadwal (#{{ $activeReschedule->id }}) yang sedang menunggu persetujuan Kepala Lab. Slot saat ini tetap aman sampai keputusan final.
+                </div>
+                <a href="{{ route('bookings.show', $activeReschedule) }}" class="btn btn-sm btn-warning text-dark fw-semibold">Lihat Permohonan #{{ $activeReschedule->id }}</a>
+            </div>
+        @endif
+
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h2 class="h5 fw-bold mb-0">Informasi Peminjaman</h2>
@@ -73,21 +105,24 @@
             </div>
         </div>
 
+        @php
+            $displayAttachments = $effectiveAttachments ?? $booking->attachments;
+        @endphp
         <div class="card shadow-sm border-0 mb-4">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h2 class="h5 fw-bold mb-0">
                     Berkas Pendukung Kegiatan
                 </h2>
-                <span class="badge text-bg-light border text-secondary">{{ $booking->attachments->count() }} Berkas</span>
+                <span class="small text-secondary">{{ $displayAttachments->count() }} Berkas</span>
             </div>
             <div class="card-body">
-                @if($booking->attachments->isEmpty())
+                @if($displayAttachments->isEmpty())
                     <p class="text-secondary mb-0 fst-italic">
                         Tidak ada berkas lampiran (surat izin, poster, atau proposal) yang diunggah untuk peminjaman ini.
                     </p>
                 @else
                     <div class="list-group list-group-flush border rounded">
-                        @foreach($booking->attachments as $att)
+                        @foreach($displayAttachments as $att)
                             <div class="list-group-item d-flex justify-content-between align-items-center py-3 flex-wrap gap-2">
                                 <div>
                                     <div class="fw-semibold text-dark">{{ $att->original_name }}</div>
@@ -114,13 +149,8 @@
         </div>
 
         <div class="card shadow-sm border-0 mb-4">
-            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div class="card-header bg-white py-3">
                 <h2 class="h5 fw-bold mb-0">Daftar Ruangan & Status Persetujuan per Ruangan</h2>
-                @if($canApproveKaprodi)
-                    <span class="badge text-bg-warning">Mode Persetujuan Kaprodi (Checklist Ruangan)</span>
-                @elseif($canApproveKalab)
-                    <span class="badge text-bg-primary">Mode Persetujuan Kepala Lab (Checklist Ruangan)</span>
-                @endif
             </div>
 
             @if($canApproveKaprodi || $canApproveKalab)
@@ -137,7 +167,7 @@
                     <input type="hidden" name="status" id="approvalChecklistStatusInput" value="approved">
             @endif
 
-            <div class="card-body p-0">
+            <div class="card-body p-0 table-responsive">
                 <table class="table table-bordered align-middle mb-0">
                     <thead class="table-light">
                         <tr>
@@ -183,7 +213,7 @@
                                 <td class="fw-bold">
                                     {{ $detailRoomLabel }}
                                     @if($isPendingDetail && ($meta['queue_position'] ?? 1) > 1)
-                                        <span class="badge text-bg-warning text-dark ms-1">Antrean #{{ $meta['queue_position'] }}</span>
+                                        <span class="small fw-semibold text-warning-emphasis ms-1">(Antrean #{{ $meta['queue_position'] }})</span>
                                     @endif
                                 </td>
                                 <td>{{ \App\Support\DateFormatter::fullDate($dt->start_datetime, true) }}</td>
@@ -192,6 +222,15 @@
                                 <td>
                                     @if($dStatusVal === 1)
                                         <span class="badge bg-success">Disetujui</span>
+                                        <div class="mt-1">
+                                            <a href="{{ \App\Support\BookingCalendarGenerator::googleCalendarUrl($booking, $dt) }}"
+                                               target="_blank"
+                                               rel="noopener noreferrer"
+                                               class="btn btn-sm btn-outline-secondary py-0 px-2"
+                                               style="font-size: 0.72rem;">
+                                                + Google Calendar
+                                            </a>
+                                        </div>
                                     @elseif($dStatusVal === 2)
                                         <span class="badge bg-danger">Ditolak</span>
                                     @elseif($dStatusVal === 3)

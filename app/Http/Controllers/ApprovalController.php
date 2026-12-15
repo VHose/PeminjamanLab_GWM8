@@ -24,7 +24,7 @@ class ApprovalController extends Controller
         $isKalab = $user->hasRole('Kepala_Lab');
         $search = $request->input('search');
 
-        $query = Booking::with(['details.room', 'user', 'attachments']);
+        $query = Booking::with(['details.room', 'user', 'attachments', 'parent.details.room', 'parent.attachments']);
 
         if ($isKaprodi && $isKalab) {
             $query->whereIn('status', [BookingStatus::PENDING_KAPRODI, BookingStatus::PENDING_KALAB]);
@@ -160,8 +160,17 @@ class ApprovalController extends Controller
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedBooking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
 
+            $parentBooking = null;
+            $excludeParentId = null;
+            if ($lockedBooking->parent_booking_id !== null) {
+                $parentBooking = Booking::where('id', $lockedBooking->parent_booking_id)->lockForUpdate()->first();
+                if ($parentBooking) {
+                    $excludeParentId = (int) $parentBooking->id;
+                }
+            }
+
             foreach ($toApprove as $dt) {
-                $this->ensureSlotLockFreeAndAvailable($dt, null);
+                $this->ensureSlotLockFreeAndAvailable($dt, $excludeParentId);
             }
 
             foreach ($toApprove as $dt) {
@@ -183,6 +192,18 @@ class ApprovalController extends Controller
                     'decision_note' => $decisionNote,
                 ]);
 
+                $replacedParentSuffix = '';
+                if ($parentBooking && $parentBooking->status === BookingStatus::APPROVED) {
+                    $parentBooking->update([
+                        'status' => BookingStatus::CANCELLED,
+                        'decision_note' => "Digantikan oleh perubahan jadwal #{$lockedBooking->id}.",
+                    ]);
+                    $parentBooking->details()
+                        ->where('status', BookingDetailStatus::APPROVED)
+                        ->update(['status' => BookingDetailStatus::CANCELLED]);
+                    $replacedParentSuffix = " (slot lama #{$parentBooking->id} dilepas otomatis)";
+                }
+
                 $approvedRooms = $toApprove->pluck('room_id')->join(', ');
                 $rejectedRooms = $toReject->pluck('room_id')->join(', ');
                 $rejectedSuffix = '';
@@ -193,7 +214,7 @@ class ApprovalController extends Controller
                 if ($notes) {
                     $noteSuffix = ". Catatan: {$notes}";
                 }
-                $desc = "Disetujui oleh Kepala Lab untuk ruangan [{$approvedRooms}]{$rejectedSuffix}{$noteSuffix}";
+                $desc = "Disetujui oleh Kepala Lab untuk ruangan [{$approvedRooms}]{$rejectedSuffix}{$replacedParentSuffix}{$noteSuffix}";
 
                 ActivityLog::record($request->user()->id, 'approve', 'booking', (string) $lockedBooking->id, $desc, $request->ip());
             } else {
@@ -206,6 +227,10 @@ class ApprovalController extends Controller
                     'decision_note' => $rejectNote,
                 ]);
 
+                $keptParentSuffix = '';
+                if ($parentBooking && $parentBooking->status === BookingStatus::APPROVED) {
+                    $keptParentSuffix = " Jadwal lama (#{$parentBooking->id}) tetap aktif.";
+                }
                 $reasonSuffix = '';
                 if ($notes) {
                     $reasonSuffix = " Alasan: {$notes}";
@@ -215,7 +240,7 @@ class ApprovalController extends Controller
                     'reject',
                     'booking',
                     (string) $lockedBooking->id,
-                    "Semua ruangan ditolak oleh Kepala Lab.{$reasonSuffix}",
+                    "Semua ruangan ditolak oleh Kepala Lab.{$keptParentSuffix}{$reasonSuffix}",
                     $request->ip()
                 );
             }

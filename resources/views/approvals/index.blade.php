@@ -67,11 +67,14 @@
                                     <div class="small text-muted text-break">{{ $booking->user->email }}</div>
                                 @endif
                                 <div class="small text-secondary">{{ \App\Support\DateFormatter::shortDateTime($booking->created_at) }}</div>
+                                @if($booking->parent_booking_id)
+                                    <div class="small fw-semibold text-primary mt-1">Ubah Jadwal (#{{ $booking->parent_booking_id }})</div>
+                                @endif
                                 @if($isKaprodi && $isKalab)
                                     @if($bStatusVal === 0)
-                                        <span class="badge text-bg-light border text-secondary mt-1">Tahap Kaprodi</span>
+                                        <div class="small text-secondary mt-1">Tahap Kaprodi</div>
                                     @else
-                                        <span class="badge text-bg-light border text-secondary mt-1">Tahap Kalab</span>
+                                        <div class="small text-secondary mt-1">Tahap Kalab</div>
                                     @endif
                                 @endif
                             </td>
@@ -80,10 +83,12 @@
                                 @if($booking->decision_note)
                                     <div class="small text-danger text-truncate mt-1" style="max-width: 250px;">Catatan: {{ $booking->decision_note }}</div>
                                 @endif
-                                @if($booking->attachments && $booking->attachments->isNotEmpty())
-                                    @php $firstAtt = $booking->attachments->first(); @endphp
+                                @php
+                                    $effectiveAtt = $booking->effectiveAttachments()->first();
+                                @endphp
+                                @if($effectiveAtt)
                                     <div class="mt-1">
-                                        <a href="{{ route('bookings.attachments.show', [$booking, $firstAtt]) }}" target="_blank" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 py-0 px-2" title="Lihat Lampiran: {{ $firstAtt->original_name }}" aria-label="Lihat Lampiran">
+                                        <a href="{{ route('bookings.attachments.show', [$booking, $effectiveAtt]) }}" target="_blank" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1 py-0 px-2" title="Lihat Lampiran: {{ $effectiveAtt->original_name }}" aria-label="Lihat Lampiran">
                                             @include('partials.icon', ['name' => 'paperclip', 'size' => 13])
                                             <span>Lihat Lampiran</span>
                                         </a>
@@ -109,12 +114,12 @@
                                     </div>
                                 @endforeach
                                 @if($booking->details->count() > 2)
-                                    <span class="badge text-bg-light border text-secondary mt-1">+{{ $booking->details->count() - 2 }} ruangan lainnya</span>
+                                    <div class="small text-secondary mt-1">+{{ $booking->details->count() - 2 }} ruangan lainnya</div>
                                 @endif
                                 @if($qMeta['has_lock'] && $qMeta['locked_until'])
-                                    <div><span class="badge text-bg-danger mt-1">Terkunci Antrean s/d {{ \App\Support\DateFormatter::shortDateTime($qMeta['locked_until'], false) }}</span></div>
+                                    <div class="small fw-semibold text-danger mt-1">Terkunci Antrean s/d {{ \App\Support\DateFormatter::shortDateTime($qMeta['locked_until'], false) }}</div>
                                 @elseif(($qMeta['max_queue'] ?? 1) > 1)
-                                    <div><span class="badge text-bg-warning text-dark mt-1">Antrean #{{ $qMeta['max_queue'] }}</span></div>
+                                    <div class="small fw-semibold text-warning-emphasis mt-1">Antrean #{{ $qMeta['max_queue'] }}</div>
                                 @endif
                             </td>
                             <td class="text-nowrap">

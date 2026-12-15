@@ -43,9 +43,9 @@ class BookingController extends Controller
         };
 
         if ($request->user()->isInternal()) {
-            $query = Booking::with(['details' => $detailsOrder, 'user', 'attachments'])->withCount('attachments');
+            $query = Booking::with(['details' => $detailsOrder, 'user', 'attachments', 'parent', 'rescheduleRequests'])->withCount('attachments');
         } else {
-            $query = $request->user()->bookings()->with(['details' => $detailsOrder, 'attachments'])->withCount('attachments');
+            $query = $request->user()->bookings()->with(['details' => $detailsOrder, 'attachments', 'parent', 'rescheduleRequests'])->withCount('attachments');
         }
 
         if ($periodId) {
@@ -126,13 +126,14 @@ class BookingController extends Controller
             abort(403);
         }
 
-        $booking->load(['details.room', 'user', 'attachments']);
+        $booking->load(['details.room', 'user', 'attachments', 'parent.details.room', 'parent.attachments', 'rescheduleRequests']);
 
         $statusVal = $booking->statusValue();
         $canApproveKaprodi = $user->hasRole('Kepala_Prodi') && $statusVal === BookingStatus::PENDING_KAPRODI->value;
         $canApproveKalab = $user->hasRole('Kepala_Lab') && $statusVal === BookingStatus::PENDING_KALAB->value;
 
         $detailMeta = [];
+        $excludeSelfParentId = $booking->parent_booking_id ? (int) $booking->parent_booking_id : null;
 
         foreach ($booking->details as $dt) {
             $isPending = $dt->statusValue() === BookingDetailStatus::PENDING->value;
@@ -142,7 +143,7 @@ class BookingController extends Controller
             $queuePos = null;
             if ($isPending) {
                 $lock = $dt->blockingQueueLock();
-                $isAvail = BookingDetail::isSlotAvailable($dt->room_id, $dt->start_datetime, $dt->end_datetime);
+                $isAvail = BookingDetail::isSlotAvailable($dt->room_id, $dt->start_datetime, $dt->end_datetime, $excludeSelfParentId);
                 $queuePos = $dt->pendingQueuePosition();
             }
 
@@ -154,7 +155,17 @@ class BookingController extends Controller
             ];
         }
 
-        return view('bookings.show', compact('booking', 'canApproveKaprodi', 'canApproveKalab', 'detailMeta'));
+        $effectiveAttachments = $booking->effectiveAttachments();
+        $activeReschedule = $booking->activePendingReschedule();
+
+        return view('bookings.show', compact(
+            'booking',
+            'canApproveKaprodi',
+            'canApproveKalab',
+            'detailMeta',
+            'effectiveAttachments',
+            'activeReschedule'
+        ));
     }
 
     public function change(Booking $booking): View
@@ -245,14 +256,36 @@ class BookingController extends Controller
 
         [$bookingStatus, $detailStatus] = $this->determineInitialStatuses(true, $isInternal, $bypassApproval, $data['slots']);
 
-        DB::transaction(function () use ($request, $user, $booking, $data, $bookingStatus, $detailStatus): void {
-            $this->lockAndAssertSlotsAvailable($data['slots'], $booking->id);
+        $targetBooking = DB::transaction(function () use ($request, $user, $booking, $data, $bookingStatus, $detailStatus, $bypassApproval): Booking {
+            $lockedParent = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
+            abort_unless(
+                $lockedParent->canBeChangedBy($user),
+                403,
+                'Perubahan jadwal tidak dapat diajukan karena jadwal lama tidak aktif atau sudah memiliki pengajuan perubahan yang menunggu persetujuan.'
+            );
 
-            $booking->details()->delete();
+            $this->lockAndAssertSlotsAvailable($data['slots'], $lockedParent->id);
 
-            $this->createBookingDetails($booking, $data['slots'], $detailStatus);
+            if ($bypassApproval) {
+                $lockedParent->details()->delete();
+                $this->createBookingDetails($lockedParent, $data['slots'], $detailStatus);
+                $lockedParent->update([
+                    'pic_name' => $data['pic_name'],
+                    'pic_phone' => $data['pic_phone'] ?? null,
+                    'purpose' => $data['purpose'],
+                    'status' => $bookingStatus,
+                    'decision_note' => $data['notes'],
+                ]);
 
-            $booking->update([
+                $this->recordSubmissionLog($request, $user, $lockedParent, $data, true, false);
+
+                return $lockedParent;
+            }
+
+            // Pertahankan booking lama dan slot APPROVED-nya tetap terkunci hingga Kalab memutuskan.
+            $rescheduleBooking = Booking::create([
+                'user_id' => $lockedParent->user_id,
+                'parent_booking_id' => $lockedParent->id,
                 'pic_name' => $data['pic_name'],
                 'pic_phone' => $data['pic_phone'] ?? null,
                 'purpose' => $data['purpose'],
@@ -260,19 +293,22 @@ class BookingController extends Controller
                 'decision_note' => $data['notes'],
             ]);
 
-            $this->recordSubmissionLog($request, $user, $booking, $data, true, false);
+            $this->createBookingDetails($rescheduleBooking, $data['slots'], $detailStatus);
+            $this->recordSubmissionLog($request, $user, $rescheduleBooking, $data, true, false);
+
+            return $rescheduleBooking;
         });
 
-        $booking->refresh();
-        if ($booking->status === BookingStatus::APPROVED) {
-            $booking->notifyFinalResult();
+        $targetBooking->refresh();
+        if ($targetBooking->status === BookingStatus::APPROVED) {
+            $targetBooking->notifyFinalResult();
         } else {
-            $booking->notifyRescheduleSubmission();
+            $targetBooking->notifyRescheduleSubmission();
         }
 
         return redirect()
-            ->route('bookings.show', $booking)
-            ->with('success', $this->buildSubmissionSuccessMessage($booking, true));
+            ->route('bookings.show', $targetBooking)
+            ->with('success', $this->buildSubmissionSuccessMessage($targetBooking, true));
     }
 
     public function cancel(Request $request, Booking $booking): RedirectResponse
@@ -308,6 +344,15 @@ class BookingController extends Controller
 
         $booking->details()->update(['status' => BookingDetailStatus::CANCELLED]);
 
+        $pendingChild = $booking->activePendingReschedule();
+        if ($pendingChild) {
+            $pendingChild->update([
+                'status' => BookingStatus::CANCELLED,
+                'decision_note' => "Dibatalkan otomatis karena peminjaman asal #{$booking->id} dibatalkan peminjam.",
+            ]);
+            $pendingChild->details()->update(['status' => BookingDetailStatus::CANCELLED]);
+        }
+
         ActivityLog::record(
             $user->id,
             'cancel',
@@ -327,7 +372,11 @@ class BookingController extends Controller
             abort(403, 'Anda tidak memiliki hak akses untuk melihat berkas ini.');
         }
 
-        if ((int) $attachment->booking_id !== (int) $booking->id) {
+        $isDirectOwner = (int) $attachment->booking_id === (int) $booking->id;
+        $isParentAttachment = $booking->parent_booking_id !== null
+            && (int) $attachment->booking_id === (int) $booking->parent_booking_id;
+
+        if (! $isDirectOwner && ! $isParentAttachment) {
             abort(404);
         }
 
@@ -554,12 +603,13 @@ class BookingController extends Controller
         $roomsSummary = collect($data['slots'])->pluck('room_id')->unique()->join(', ');
 
         if ($isChange) {
+            $parentSuffix = $booking->parent_booking_id ? " (dari peminjaman #{$booking->parent_booking_id})" : '';
             ActivityLog::record(
                 $user->id,
                 'reschedule',
                 'booking',
                 $booking->id,
-                "Mengubah jadwal/ruangan untuk peminjaman #{$booking->id} ({$roomsSummary}). Alasan: {$data['notes']}",
+                "Mengajukan ubah jadwal/ruangan #{$booking->id}{$parentSuffix} ({$roomsSummary}). Alasan: {$data['notes']}",
                 $request->ip()
             );
             return;

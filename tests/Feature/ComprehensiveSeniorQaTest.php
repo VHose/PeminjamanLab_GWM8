@@ -540,7 +540,7 @@ class ComprehensiveSeniorQaTest extends TestCase
         // Non-owner mencoba membatalkan -> 403
         $this->actingAs($this->dosen)->post(route('bookings.cancel', $booking))->assertForbidden();
 
-        // Owner mengajukan Reschedule (Ubah Jadwal) H-5 -> Edit di booking yang sama, slot lama diganti & status kembali PENDING_KALAB
+        // Owner mengajukan Reschedule (Ubah Jadwal) H-5 -> Booking lama tetap terkunci APPROVED, child booking dibuat PENDING_KALAB
         $newDate = $this->nextValidBookingDate(7);
         $this->actingAs($this->visitor)->put(route('bookings.update', $booking), [
             'notes' => 'Perubahan tanggal narasumber',
@@ -550,23 +550,27 @@ class ComprehensiveSeniorQaTest extends TestCase
         ])->assertRedirect();
 
         $booking->refresh();
-        $this->assertSame(BookingStatus::PENDING_KALAB, $booking->status);
-        $this->assertCount(1, $booking->details);
-        $rescheduleDetail = $booking->details()->firstOrFail();
+        $this->assertSame(BookingStatus::APPROVED, $booking->status);
+        $rescheduleBooking = $booking->activePendingReschedule();
+        $this->assertNotNull($rescheduleBooking);
+        $this->assertSame(BookingStatus::PENDING_KALAB, $rescheduleBooking->status);
+        $this->assertCount(1, $rescheduleBooking->details);
+        $rescheduleDetail = $rescheduleBooking->details()->firstOrFail();
         $this->assertSame('PROG1', $rescheduleDetail->room_id);
         $this->assertSame($newDate, $rescheduleDetail->booking_date->toDateString());
 
-        $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $booking), [
+        $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $rescheduleBooking), [
             'status' => 'approved',
             'approved_details' => [$rescheduleDetail->getRouteKey()],
         ])->assertRedirect();
 
-        $this->assertSame(BookingStatus::APPROVED, $booking->fresh()->status);
+        $this->assertSame(BookingStatus::APPROVED, $rescheduleBooking->fresh()->status);
+        $this->assertSame(BookingStatus::CANCELLED, $booking->fresh()->status);
 
         // Owner membatalkan sebelum H-2 -> Berhasil CANCELLED
-        $this->actingAs($this->visitor)->post(route('bookings.cancel', $booking))
+        $this->actingAs($this->visitor)->post(route('bookings.cancel', $rescheduleBooking))
             ->assertRedirect();
-        $this->assertSame(BookingStatus::CANCELLED, $booking->fresh()->status);
+        $this->assertSame(BookingStatus::CANCELLED, $rescheduleBooking->fresh()->status);
     }
 
     /* =========================================================================

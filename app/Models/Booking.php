@@ -19,6 +19,7 @@ class Booking extends Model
 
     protected $fillable = [
         'user_id',
+        'parent_booking_id',
         'pic_name',
         'pic_phone',
         'purpose',
@@ -36,6 +37,47 @@ class Booking extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_booking_id');
+    }
+
+    public function rescheduleRequests(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_booking_id');
+    }
+
+    public function activePendingReschedule(): ?self
+    {
+        if ($this->relationLoaded('rescheduleRequests')) {
+            return $this->rescheduleRequests
+                ->first(fn (self $child): bool => $child->statusValue() === BookingStatus::PENDING_KALAB->value);
+        }
+
+        return $this->rescheduleRequests()
+            ->where('status', BookingStatus::PENDING_KALAB)
+            ->latest('id')
+            ->first();
+    }
+
+    public function effectiveAttachments()
+    {
+        if ($this->attachments->isNotEmpty()) {
+            return $this->attachments;
+        }
+
+        if ($this->parent_booking_id) {
+            $parent = $this->relationLoaded('parent') ? $this->parent : $this->parent()->with('attachments')->first();
+            if ($parent) {
+                $parent->loadMissing('attachments');
+
+                return $parent->attachments;
+            }
+        }
+
+        return $this->attachments;
     }
 
     public function scopeSearch($query, ?string $search)
@@ -124,6 +166,10 @@ class Booking extends Model
         }
 
         if ($this->statusValue() !== BookingStatus::APPROVED->value) {
+            return false;
+        }
+
+        if ($this->activePendingReschedule() !== null) {
             return false;
         }
 

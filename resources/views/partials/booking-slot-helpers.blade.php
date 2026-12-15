@@ -30,6 +30,9 @@ window.syncBookingSlotRows = function (titlePrefix, onUpdateDone) {
         item.querySelector('.start-time-select').name = 'slots[' + index + '][start]';
         item.querySelector('.end-time-select').name = 'slots[' + index + '][end]';
     });
+    if (typeof window.syncIndonesianDateInputs === 'function') {
+        window.syncIndonesianDateInputs(document);
+    }
     if (typeof onUpdateDone === 'function') {
         onUpdateDone();
     }
@@ -56,7 +59,7 @@ window.validateBookingSlotDate = function (slotItem, dateVal, isInternalUser, mi
 
     const dateObj = new Date(dateVal + 'T00:00:00');
     if (dateObj.getDay() === 0) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
+        alertBox.className = 'availability-alert alert alert-danger p-2 small mt-2';
         alertBox.textContent = 'Laboratorium tutup pada hari Minggu. Silakan pilih hari Senin - Sabtu.';
         alertBox.style.display = 'block';
         startSelect.disabled = true;
@@ -65,7 +68,7 @@ window.validateBookingSlotDate = function (slotItem, dateVal, isInternalUser, mi
     }
 
     if (dateVal < minDateStr) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
+        alertBox.className = 'availability-alert alert alert-danger p-2 small mt-2';
         if (isInternalUser) {
             alertBox.textContent = 'Tanggal peminjaman tidak boleh di masa lalu.';
         } else {
@@ -85,10 +88,16 @@ window.validateBookingSlotDate = function (slotItem, dateVal, isInternalUser, mi
     return true;
 };
 
-window.fetchBookingSlotAvailability = async function (availabilityBaseUrl, slotItem, roomId, dateVal, onLoaded) {
+window.fetchBookingSlotAvailability = async function (availabilityBaseUrl, slotItem, roomId, dateVal, onLoaded, extraParams = {}) {
     const alertBox = slotItem.querySelector('.availability-alert');
     try {
-        const response = await fetch(`${availabilityBaseUrl}?room_id=${encodeURIComponent(roomId)}&date=${encodeURIComponent(dateVal)}`);
+        const params = new URLSearchParams({ room_id: roomId, date: dateVal });
+        Object.keys(extraParams || {}).forEach(function (k) {
+            if (extraParams[k] !== null && extraParams[k] !== undefined && extraParams[k] !== '') {
+                params.set(k, String(extraParams[k]));
+            }
+        });
+        const response = await fetch(`${availabilityBaseUrl}?${params.toString()}`);
         const data = await response.json();
 
         slotItem.dataset.unavailable = JSON.stringify(data.unavailable || []);
@@ -98,7 +107,7 @@ window.fetchBookingSlotAvailability = async function (availabilityBaseUrl, slotI
             onLoaded(data);
         }
     } catch (err) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
+        alertBox.className = 'availability-alert alert alert-danger p-2 small mt-2';
         alertBox.textContent = 'Gagal memeriksa ketersediaan ruangan.';
         alertBox.style.display = 'block';
     }
@@ -110,6 +119,9 @@ window.renderBookingPreviewCard = function (opts) {
     const headerExtra = opts.headerExtra || '';
     const statusHeader = opts.statusHeader || 'Status Ketersediaan';
     const headerRowClass = headerExtra ? 'd-flex justify-content-between align-items-center' : '';
+    const formattedDateVal = (typeof window.formatIndonesianDate === 'function' && opts.dateVal)
+        ? (window.formatIndonesianDate(opts.dateVal, false) || opts.dateVal)
+        : opts.dateVal;
 
     return `
         <div class="card mb-3 border ${borderClass}">
@@ -131,7 +143,7 @@ window.renderBookingPreviewCard = function (opts) {
                     <tbody>
                         <tr>
                             <td class="fw-bold">${opts.roomCode}</td>
-                            <td>${opts.dateVal}</td>
+                            <td>${formattedDateVal}</td>
                             <td>${opts.startTime}</td>
                             <td>${opts.endTime}</td>
                             <td>${opts.statusHtml}</td>

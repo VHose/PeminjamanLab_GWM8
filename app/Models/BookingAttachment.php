@@ -50,15 +50,24 @@ class BookingAttachment extends Model
     public function resolveRouteBinding($value, $field = null): ?self
     {
         $bookingParam = request()->route('booking');
+        $bookingIds = [];
+
         if ($bookingParam instanceof Booking) {
-            $bookingId = $bookingParam->id;
-        } else {
-            $bookingId = $bookingParam;
+            $bookingIds[] = (int) $bookingParam->id;
+            if ($bookingParam->parent_booking_id !== null) {
+                $bookingIds[] = (int) $bookingParam->parent_booking_id;
+            }
+        } elseif ($bookingParam) {
+            $bookingIds[] = (int) $bookingParam;
+            $parentId = Booking::where('id', $bookingParam)->value('parent_booking_id');
+            if ($parentId !== null) {
+                $bookingIds[] = (int) $parentId;
+            }
         }
 
         $query = $this->newQuery();
-        if ($bookingId) {
-            $query->where('booking_id', $bookingId);
+        if (! empty($bookingIds)) {
+            $query->whereIn('booking_id', $bookingIds);
         }
 
         return $query->where('original_name', $value)->first();

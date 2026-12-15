@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\BookingDetailStatus;
+use App\Enums\BookingStatus;
 use App\Enums\ScheduleType;
 use App\Enums\WeekType;
 use App\Models\BookingDetail;
@@ -486,6 +487,14 @@ class DashboardController extends Controller
     {
         $allBookings = BookingDetail::with(['booking.user'])
             ->whereIn('status', [BookingDetailStatus::PENDING, BookingDetailStatus::APPROVED])
+            ->whereHas('booking', function ($q): void {
+                $q->whereIn('status', [
+                    BookingStatus::PENDING_KAPRODI,
+                    BookingStatus::PENDING_KALAB,
+                    BookingStatus::APPROVED,
+                ]);
+            })
+            ->orderBy('booking_id')
             ->get();
 
         $items = [];
@@ -540,6 +549,7 @@ class DashboardController extends Controller
             $items[] = [
                 'id' => $room->id,
                 'name' => $room->name,
+                'capacity' => (int) ($room->capacity ?? 0),
                 'label' => $room->labelWithCapacity(),
             ];
         }
@@ -653,11 +663,15 @@ class DashboardController extends Controller
                     }
                 }
 
-                $bk = null;
+                $approvedBk = null;
+                $pendingItems = [];
                 foreach ($dayBookings as $b) {
                     if ($b['room_id'] === $rId && $b['start'] <= $slotStart && $b['end'] > $slotStart) {
-                        $bk = $b;
-                        break;
+                        if (! $b['is_pending'] && ! $approvedBk) {
+                            $approvedBk = $b;
+                        } elseif ($b['is_pending']) {
+                            $pendingItems[] = $b;
+                        }
                     }
                 }
 
@@ -668,11 +682,24 @@ class DashboardController extends Controller
                         'item' => $activeSess,
                         'inactive' => null,
                     ];
-                } elseif ($bk) {
+                } elseif ($approvedBk) {
                     $gridOccupants[$rId][$slotIdx] = [
                         'type' => 'booking',
-                        'key' => $bk['key'],
-                        'item' => $bk,
+                        'key' => $approvedBk['key'],
+                        'item' => $approvedBk,
+                        'inactive' => $inactiveSess,
+                    ];
+                } elseif (! empty($pendingItems)) {
+                    $pendingCount = count($pendingItems);
+                    $pendingKeys = array_map(static fn (array $p): string => (string) $p['key'], $pendingItems);
+                    sort($pendingKeys);
+                    $gridOccupants[$rId][$slotIdx] = [
+                        'type' => 'pending_slot',
+                        'key' => 'pend_' . $pendingCount . '_' . implode('|', $pendingKeys),
+                        'item' => [
+                            'count' => $pendingCount,
+                            'items' => $pendingItems,
+                        ],
                         'inactive' => $inactiveSess,
                     ];
                 } elseif ($inactiveSess) {
@@ -701,15 +728,36 @@ class DashboardController extends Controller
 
             while ($slotIdx < $totalSlots) {
                 $occ = $gridOccupants[$rId][$slotIdx];
-                if ($occ['type'] === 'empty') {
-                    $cellMeta[$rId][$slotIdx] = ['render' => true, 'rowspan' => 1, 'data' => $occ];
+                if ($occ['type'] === 'empty' || $occ['type'] === 'pending_slot') {
+                    // Slot pending tetap rowspan=1 agar drag per 30 menit selalu bisa mulai/berhenti di mana saja.
+                    $prev = $slotIdx > 0 ? $gridOccupants[$rId][$slotIdx - 1] : null;
+                    $next = ($slotIdx + 1) < $totalSlots ? $gridOccupants[$rId][$slotIdx + 1] : null;
+
+                    $isPendingStart = $occ['type'] === 'pending_slot'
+                        && (! $prev || $prev['type'] !== 'pending_slot' || $prev['key'] !== $occ['key']);
+                    $hasPendingNext = $occ['type'] === 'pending_slot'
+                        && ($next && $next['type'] === 'pending_slot' && $next['key'] === $occ['key']);
+
+                    $cellMeta[$rId][$slotIdx] = [
+                        'render' => true,
+                        'rowspan' => 1,
+                        'data' => $occ,
+                        'is_pending_start' => $isPendingStart,
+                        'has_pending_next' => $hasPendingNext,
+                    ];
                     $slotIdx++;
                 } else {
                     $span = 1;
                     while (($slotIdx + $span) < $totalSlots && $gridOccupants[$rId][$slotIdx + $span]['key'] === $occ['key']) {
                         $span++;
                     }
-                    $cellMeta[$rId][$slotIdx] = ['render' => true, 'rowspan' => $span, 'data' => $occ];
+                    $cellMeta[$rId][$slotIdx] = [
+                        'render' => true,
+                        'rowspan' => $span,
+                        'data' => $occ,
+                        'is_pending_start' => false,
+                        'has_pending_next' => false,
+                    ];
                     for ($s = 1; $s < $span; $s++) {
                         $cellMeta[$rId][$slotIdx + $s] = ['render' => false, 'rowspan' => 0, 'data' => null];
                     }
@@ -737,6 +785,8 @@ class DashboardController extends Controller
                     'type' => $occ['type'],
                     'item' => $occ['item'],
                     'inactive' => $occ['inactive'],
+                    'is_pending_start' => (bool) ($meta['is_pending_start'] ?? false),
+                    'has_pending_next' => (bool) ($meta['has_pending_next'] ?? false),
                     'bookable' => $isBookable,
                     'room_id' => $room['id'],
                     'room_label' => $room['label'],

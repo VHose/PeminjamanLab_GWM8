@@ -4,6 +4,7 @@ namespace App\Notifications;
 
 use App\Models\Booking;
 use App\Notifications\Concerns\FormatsBookingDetails;
+use App\Support\BookingCalendarGenerator;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -48,6 +49,13 @@ class BookingFinalResultNotification extends Notification implements ShouldQueue
             }
             $roomName = $this->resolveRoomDisplayName($detail);
             $message->line("- Ruangan {$roomName} ({$this->formatBookingDetailTime($detail)}): {$dStatus}");
+        }
+
+        $approvedDetails = BookingCalendarGenerator::approvedDetails($this->booking);
+        if ($approvedDetails->isNotEmpty()) {
+            $firstApproved = $approvedDetails->first();
+            $gcalUrl = BookingCalendarGenerator::googleCalendarUrl($this->booking, $firstApproved);
+            $message->line("Tambah ke Google Calendar: {$gcalUrl}");
         }
 
         return $message->action('Lihat Detail Peminjaman', url(route('bookings.show', $this->booking)));

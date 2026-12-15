@@ -5,6 +5,11 @@
     <div>
         <h1 class="h3 fw-bold mb-1">Log Audit & Riwayat Aktivitas</h1>
     </div>
+    @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
+        <a href="{{ route('admin.reports.usage') }}" class="btn btn-outline-primary btn-sm fw-semibold">
+            Laporan Penggunaan & Ekspor
+        </a>
+    @endif
 </div>
 
 <div class="card shadow-sm border-0 mb-4">
@@ -54,31 +59,31 @@
                         <td class="small text-secondary text-start" data-order="{{ $logSortTs }}">{{ \App\Support\DateFormatter::shortDateTime($log->created_at, true, true) }}</td>
                         <td class="text-start">
                             @if($log->user)
-                                <span class="fw-semibold">{{ $log->user->name }}</span>
-                                <span class="badge text-bg-light border ms-1">{{ str_replace('_', ' ', $log->user->roles->first()?->name ?? 'User') }}</span>
+                                <div class="fw-semibold">{{ $log->user->name }}</div>
+                                <div class="small text-secondary">{{ str_replace('_', ' ', $log->user->roles->first()?->name ?? 'User') }}</div>
                             @else
-                                <span class="badge text-bg-secondary">Sistem Otomatis</span>
+                                <span class="text-secondary fw-semibold">Sistem Otomatis</span>
                             @endif
                         </td>
                         <td class="text-start">
                             @if($log->action === 'create')
-                                <span class="badge text-bg-primary">Tambah</span>
+                                <span class="fw-semibold text-primary">Tambah</span>
                             @elseif($log->action === 'update' || $log->action === 'update_roles')
-                                <span class="badge text-bg-secondary">Ubah</span>
+                                <span class="fw-semibold text-secondary">Ubah</span>
                             @elseif($log->action === 'delete')
-                                <span class="badge text-bg-danger">Hapus</span>
+                                <span class="fw-semibold text-danger">Hapus</span>
                             @elseif($log->action === 'approve')
-                                <span class="badge text-bg-success">Setujui</span>
+                                <span class="fw-semibold text-success">Setujui</span>
                             @elseif($log->action === 'reject')
-                                <span class="badge text-bg-danger">Tolak</span>
+                                <span class="fw-semibold text-danger">Tolak</span>
                             @elseif($log->action === 'cancel')
-                                <span class="badge text-bg-warning">Batal</span>
+                                <span class="fw-semibold text-warning-emphasis">Batal</span>
                             @elseif($log->action === 'reschedule')
-                                <span class="badge text-bg-warning">Ubah Jadwal</span>
+                                <span class="fw-semibold text-warning-emphasis">Ubah Jadwal</span>
                             @elseif($log->action === 'auto_reject')
-                                <span class="badge text-bg-dark">Auto Tolak H-2</span>
+                                <span class="fw-semibold text-dark">Auto Tolak H-2</span>
                             @else
-                                <span class="badge text-bg-secondary">{{ str_replace('_', ' ', $log->action) }}</span>
+                                <span class="fw-semibold text-secondary">{{ str_replace('_', ' ', $log->action) }}</span>
                             @endif
                         </td>
                         <td class="small text-start">{{ $log->description ?? '-' }}</td>
@@ -129,6 +134,9 @@ $(document).ready(function() {
 
     $('#btnResetLogFilter').on('click', function() {
         $('#logActionFilter, #logDateFromFilter, #logDateToFilter').val('');
+        if (typeof window.syncIndonesianDateInputs === 'function') {
+            window.syncIndonesianDateInputs(document);
+        }
         syncLogResetBtn();
         table.draw();
     });

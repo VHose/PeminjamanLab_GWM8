@@ -12,6 +12,7 @@ use App\Http\Controllers\MasterController;
 use App\Http\Controllers\PasswordChangeController;
 use App\Http\Controllers\PeriodController;
 use App\Http\Controllers\PeriodHolidayController;
+use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ScheduleImportController;
 use App\Http\Controllers\ScheduleSessionController;
 use App\Http\Controllers\SectionController;
@@ -99,6 +100,10 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/schedules/import', [ScheduleImportController::class, 'index'])->name('admin.schedules.import');
         Route::post('/schedules/import', [ScheduleImportController::class, 'store'])->name('admin.schedules.import.store');
+
+        Route::get('/reports/usage', [ReportController::class, 'index'])->name('admin.reports.usage');
+        Route::get('/reports/usage/excel', [ReportController::class, 'exportExcel'])->name('admin.reports.usage.excel');
+        Route::get('/reports/usage/print', [ReportController::class, 'printView'])->name('admin.reports.usage.print');
     });
 
     Route::middleware('role:Admin')->prefix('admin')->group(function () {

@@ -42,19 +42,25 @@
             </div>
 
             <div class="card shadow-sm border-0 mb-4">
-                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                    <h2 class="h5 fw-bold mb-0">2. Berkas Pendukung Kegiatan <span class="badge text-bg-light border text-secondary fw-normal fs-6">Opsional</span></h2>
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h2 class="h5 fw-bold mb-0">2. Berkas Pendukung Kegiatan</h2>
+                    <span class="small text-secondary">Opsional (Tidak Wajib)</span>
                 </div>
                 <div class="card-body">
                     <div class="mb-2">
                         <label class="form-label fw-semibold" for="attachments">
-                            Unggah Surat Izin / Poster Acara / Dokumen Kegiatan
+                            Unggah Surat Permohonan / Poster Acara / Dokumen Kegiatan
                         </label>
                         <input class="form-control @error('attachment') is-invalid @enderror @error('attachments') is-invalid @enderror @error('attachments.*') is-invalid @enderror" type="file" name="attachment" id="attachments" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx">
                         <div id="fileListPreview" class="mt-2"></div>
-                        <div class="form-text mt-2">
-                            <strong>Sifatnya opsional</strong> (tidak wajib diisi). Apabila kegiatan membutuhkan berkas persyaratan (seperti surat permohonan/pengantar izin dekanat/himpunan atau poster seminar/lomba), Anda dapat mengunggahnya di sini.<br>
-                            <span class="text-secondary">Format yang diperbolehkan: <strong>PDF, JPG, JPEG, PNG, DOC, DOCX</strong>. Maksimal <strong>1 berkas</strong> dengan ukuran maksimal <strong>2 MB</strong>.</span>
+                        <div class="alert alert-light border small mt-3 mb-0 py-2 px-3">
+                            <div class="fw-semibold text-dark mb-1">Ketentuan Berkas Pendukung:</div>
+                            <ul class="mb-1 ps-3 text-secondary">
+                                <li><strong class="text-dark">Tidak wajib diisi untuk seluruh peran</strong> (baik Dosen, Staf Lab, maupun Visitor/Mahasiswa). Pengajuan tetap dapat dikirim tanpa berkas.</li>
+                                <li><strong class="text-dark">Disarankan dilampirkan</strong> untuk kegiatan organisasi mahasiswa, seminar, pelatihan, lomba, atau pihak eksternal (misal surat permohonan, proposal, atau poster acara) agar mempercepat peninjauan Kaprodi dan Kepala Lab.</li>
+                                <li><strong class="text-dark">Untuk Dosen atau kelas pengganti rutin</strong>, berkas tidak diperlukan kecuali ada dokumen pendukung khusus.</li>
+                            </ul>
+                            <div class="text-secondary">Format: <strong>PDF, JPG, JPEG, PNG, DOC, DOCX</strong>. Maksimal <strong>1 berkas</strong>, ukuran maksimal <strong>2 MB</strong>.</div>
                         </div>
                     </div>
                 </div>
@@ -348,17 +354,16 @@ function updatePreviews() {
             let conflictBadgeHtml = '';
 
             if (isBentrok) {
-                badgeHtml = '<span class="badge text-bg-danger fs-6">Jadwal Bentrok</span>';
-                statusNote = '<div class="text-danger small mt-1 fw-semibold">' + conflictMsg + '</div>';
+                badgeHtml = '<div class="fw-bold text-danger">Jadwal Bentrok</div>';
+                statusNote = '<div class="text-danger small mt-1">' + conflictMsg + '</div>';
                 cardBorderClass = 'border-danger';
                 cardHeaderClass = 'bg-danger text-white';
-                conflictBadgeHtml = '<span class="badge bg-light text-danger fw-bold">JADWAL BENTROK</span>';
             } else if (isPendingQueue) {
-                badgeHtml = '<span class="badge text-bg-warning text-dark fs-6">Antrian Pengajuan</span>';
+                badgeHtml = '<div class="fw-bold text-warning-emphasis">Antrian Pengajuan</div>';
                 statusNote = '<div class="text-secondary small mt-1">' + pendingMsg + '</div>';
             } else {
-                badgeHtml = '<span class="badge text-bg-success fs-6">Siap Diajukan</span>';
-                statusNote = '<div class="text-success small mt-1">Jadwal dan ruangan tersedia</div>';
+                badgeHtml = '<div class="fw-bold text-success">Siap Diajukan</div>';
+                statusNote = '<div class="text-secondary small mt-1">Jadwal dan ruangan tersedia</div>';
             }
 
             tablesHtml += window.renderBookingPreviewCard({
@@ -454,8 +459,12 @@ document.addEventListener('DOMContentLoaded', function () {
             dInp.removeAttribute('value');
         }
 
-        clone.querySelector('.availability-alert').style.display = 'none';
-        clone.querySelector('.availability-alert').innerHTML = '';
+        const cloneAlert = clone.querySelector('.availability-alert');
+        if (cloneAlert) {
+            cloneAlert.className = 'availability-alert mt-2';
+            cloneAlert.style.display = 'none';
+            cloneAlert.innerHTML = '';
+        }
         delete clone.dataset.unavailable;
         delete clone.dataset.pending;
 

@@ -88,7 +88,7 @@
                                         <div class="small text-secondary">{{ $s->translatedFormat('l') }} @if(!$isSingle) s/d {{ $e->translatedFormat('l') }} @endif</div>
                                     </td>
                                     <td>
-                                        <span class="badge text-bg-secondary">{{ $daysCount }} hari</span>
+                                        <span class="text-secondary">{{ $daysCount }} hari</span>
                                     </td>
                                     <td>
                                         <span class="text-dark">{{ $h->note ?? 'Libur' }}</span>

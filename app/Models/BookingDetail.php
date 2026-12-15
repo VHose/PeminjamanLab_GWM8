@@ -197,7 +197,7 @@ class BookingDetail extends Model
         return true;
     }
 
-    public static function unavailableRangesForDate(string|int $roomId, Carbon $date): Collection
+    public static function unavailableRangesForDate(string|int $roomId, Carbon $date, ?int $excludeBookingId = null): Collection
     {
         $ranges = collect();
 
@@ -216,10 +216,15 @@ class BookingDetail extends Model
             ]);
         }
 
-        $approvedBookings = static::where('room_id', (string) $roomId)
+        $approvedBookingsQuery = static::where('room_id', (string) $roomId)
             ->whereDate('booking_date', $dateStr)
-            ->where('status', BookingDetailStatus::APPROVED)
-            ->get();
+            ->where('status', BookingDetailStatus::APPROVED);
+
+        if ($excludeBookingId !== null) {
+            $approvedBookingsQuery->where('booking_id', '!=', $excludeBookingId);
+        }
+
+        $approvedBookings = $approvedBookingsQuery->get();
 
         foreach ($approvedBookings as $b) {
             $ranges->push([

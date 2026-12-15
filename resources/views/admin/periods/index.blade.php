@@ -67,7 +67,7 @@
                             <span>Libur ({{ $p->holidays_count }})</span>
                         </td>
                         <td>
-                            <span class="badge text-bg-light border">{{ $p->schedules_count }} Jadwal</span>
+                            <span>{{ $p->schedules_count }} Jadwal</span>
                         </td>
                         <td>
                             @if($p->is_active)

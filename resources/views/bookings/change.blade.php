@@ -11,9 +11,13 @@
             <a class="btn btn-outline-secondary" href="{{ route('bookings.index') }}">Kembali</a>
         </div>
 
+        <div class="alert alert-info border small mb-4">
+            <strong>Perlindungan Jadwal Lama:</strong> Slot ruangan yang sudah disetujui di bawah tetap terkunci dan berlaku selama permohonan perubahan menunggu persetujuan Kepala Lab. Slot lama hanya dilepas otomatis jika perubahan disetujui; apabila ditolak, jadwal lama Anda tetap aman digunakan.
+        </div>
+
         <div class="card mb-4 border">
             <div class="card-header bg-light py-2 fw-semibold">
-                Jadwal Peminjaman Saat Ini (Akan Digantikan jika Perubahan Disetujui)
+                Jadwal Peminjaman Saat Ini (Tetap Terkunci hingga Perubahan Disetujui)
             </div>
             <div class="card-body p-0">
                 <table class="table table-sm mb-0">
@@ -38,7 +42,7 @@
                                 <td class="fw-bold">{{ $rbRoomLabel }}</td>
                                 <td>{{ \App\Support\DateFormatter::shortDate($rb->start_datetime) }}</td>
                                 <td>{{ $rb->start_datetime->format('H:i') }} - {{ $rb->end_datetime->format('H:i') }}</td>
-                                <td><span class="badge text-bg-success">Disetujui</span></td>
+                                <td class="fw-semibold text-success">Disetujui</td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -214,9 +218,16 @@ async function loadAvailability(slotItem) {
         return;
     }
 
-    await window.fetchBookingSlotAvailability(`{{ route('availability') }}`, slotItem, roomId, dateVal, function () {
-        populateStartTimes(slotItem);
-    });
+    await window.fetchBookingSlotAvailability(
+        `{{ route('availability') }}`,
+        slotItem,
+        roomId,
+        dateVal,
+        function () {
+            populateStartTimes(slotItem);
+        },
+        { exclude_booking_id: @json($booking->id) }
+    );
 }
 
 function isSlotBlocked(slotTime, unavailableList) {
@@ -260,7 +271,7 @@ function populateStartTimes(slotItem) {
     });
 
     if (availableCount === 0) {
-        alertBox.className = 'alert alert-warning p-2 small mt-2';
+        alertBox.className = 'availability-alert alert alert-warning p-2 small mt-2';
         alertBox.textContent = 'Ruangan ini sudah penuh terisi pada tanggal tersebut.';
         alertBox.style.display = 'block';
         startSelect.disabled = true;
@@ -315,7 +326,7 @@ function populateEndTimes(slotItem) {
         return startTime < p.end && nextBlockedTime > p.start;
     });
     if (hasPending) {
-        alertBox.className = 'alert alert-secondary p-2 small mt-2';
+        alertBox.className = 'availability-alert alert alert-secondary p-2 small mt-2';
         alertBox.textContent = 'Jam yang Anda pilih bersinggungan dengan pengajuan berstatus pending. Pengajuan perubahan ini akan masuk ke antrian selanjutnya.';
         alertBox.style.display = 'block';
     } else {
@@ -356,7 +367,7 @@ function updatePreviews() {
                 dateVal: dateVal,
                 startTime: startTime,
                 endTime: endTime,
-                statusHtml: '<span class="badge text-bg-warning">Jadwal Pengganti</span>',
+                statusHtml: '<span class="fw-semibold text-warning-emphasis">Jadwal Pengganti</span>',
             });
         }
     });
@@ -384,7 +395,12 @@ document.addEventListener('DOMContentLoaded', function () {
         endSelect.innerHTML = '<option value="">Pilih Jam</option>';
         startSelect.disabled = true;
         endSelect.disabled = true;
-        clone.querySelector('.availability-alert').style.display = 'none';
+        const cloneAlert = clone.querySelector('.availability-alert');
+        if (cloneAlert) {
+            cloneAlert.className = 'availability-alert mt-2';
+            cloneAlert.style.display = 'none';
+            cloneAlert.innerHTML = '';
+        }
         delete clone.dataset.unavailable;
         delete clone.dataset.pending;
 

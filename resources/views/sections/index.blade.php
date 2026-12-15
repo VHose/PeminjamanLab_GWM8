@@ -104,8 +104,8 @@
                                 {{ $section->course->studyProgram->id ?? '-' }}
                             </span>
                         </td>
-                        <td>
-                            <span class="badge text-bg-light border">{{ $section->class_code }}</span>
+                        <td class="fw-semibold">
+                            {{ $section->class_code }}
                         </td>
                         <td>
                             <div class="fw-bold">{{ $section->displayCourseName($secHasBothTypes) }}</div>

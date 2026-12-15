@@ -154,6 +154,53 @@
         .app-toast-close:hover {
             color: #374151;
         }
+        .id-date-wrapper {
+            position: relative;
+            width: 100%;
+        }
+        .id-date-wrapper.is-invalid ~ .invalid-feedback {
+            display: block;
+        }
+        .id-date-wrapper > input[type="date"].has-id-date {
+            color: transparent !important;
+            caret-color: transparent;
+        }
+        .id-date-wrapper > input[type="date"].has-id-date::-webkit-datetime-edit,
+        .id-date-wrapper > input[type="date"].has-id-date::-webkit-datetime-edit-fields-wrapper,
+        .id-date-wrapper > input[type="date"].has-id-date::-webkit-datetime-edit-text,
+        .id-date-wrapper > input[type="date"].has-id-date::-webkit-datetime-edit-month-field,
+        .id-date-wrapper > input[type="date"].has-id-date::-webkit-datetime-edit-day-field,
+        .id-date-wrapper > input[type="date"].has-id-date::-webkit-datetime-edit-year-field {
+            color: transparent !important;
+        }
+        .id-date-wrapper > input[type="date"]::-webkit-calendar-picker-indicator {
+            cursor: pointer;
+            position: relative;
+            z-index: 2;
+        }
+        .id-date-overlay {
+            position: absolute;
+            left: 0.75rem;
+            right: 2.35rem;
+            top: 50%;
+            transform: translateY(-50%);
+            pointer-events: none;
+            color: #212529;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            z-index: 1;
+            font-size: 1rem;
+            line-height: 1.4;
+        }
+        .id-date-wrapper > input.form-control-sm + .id-date-overlay {
+            left: 0.5rem;
+            right: 2rem;
+            font-size: 0.875rem;
+        }
+        .id-date-wrapper > input[type="date"]:disabled + .id-date-overlay {
+            color: #6c757d;
+        }
     </style>
     @stack('styles')
 </head>
@@ -264,6 +311,13 @@
                                     Log Audit
                                 </a>
                             </li>
+                            @if(auth()->user()->hasRole('Kepala_Lab', 'Admin'))
+                                <li class="nav-item">
+                                    <a class="nav-link @if(request()->routeIs('admin.reports.*')) active @endif" href="{{ route('admin.reports.usage') }}">
+                                        Laporan Penggunaan
+                                    </a>
+                                </li>
+                            @endif
                         @endif
                     @endauth
                 </ul>
@@ -382,6 +436,58 @@
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+        };
+
+        window.formatIndonesianDate = function (dateStr, padDay) {
+            if (!dateStr) return '';
+            var days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+            var months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+            var parts = String(dateStr).slice(0, 10).split('-');
+            if (parts.length !== 3) return '';
+            var dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+            if (isNaN(dt.getTime())) return '';
+            var dayNum = padDay ? String(dt.getDate()).padStart(2, '0') : String(dt.getDate());
+            return days[dt.getDay()] + ', ' + dayNum + ' ' + months[dt.getMonth()] + ' ' + dt.getFullYear();
+        };
+
+        window.updateIndonesianDateInput = function (input) {
+            if (!input || input.type !== 'date' || input.hasAttribute('data-native-date')) {
+                return;
+            }
+            var wrapper = input.closest('.id-date-wrapper');
+            if (!wrapper) {
+                wrapper = document.createElement('div');
+                wrapper.className = 'id-date-wrapper';
+                input.parentNode.insertBefore(wrapper, input);
+                wrapper.appendChild(input);
+            }
+            var overlay = wrapper.querySelector(':scope > .id-date-overlay');
+            if (!overlay) {
+                overlay = document.createElement('span');
+                overlay.className = 'id-date-overlay';
+                overlay.setAttribute('aria-hidden', 'true');
+                wrapper.appendChild(overlay);
+            }
+
+            wrapper.classList.toggle('is-invalid', input.classList.contains('is-invalid'));
+
+            var formatted = window.formatIndonesianDate(input.value, false);
+            if (formatted) {
+                overlay.textContent = formatted;
+                input.classList.add('has-id-date');
+                input.setAttribute('title', formatted);
+            } else {
+                overlay.textContent = '';
+                input.classList.remove('has-id-date');
+                input.removeAttribute('title');
+            }
+        };
+
+        window.syncIndonesianDateInputs = function (root) {
+            var scope = root || document;
+            scope.querySelectorAll('input[type="date"]').forEach(function (inp) {
+                window.updateIndonesianDateInput(inp);
+            });
         };
 
         window.initAppDataTable = function (selector, options, filterCallback) {
@@ -766,6 +872,36 @@
                     }
                 }, { danger: Boolean(isDanger) });
             }, true);
+
+            window.syncIndonesianDateInputs(document);
+
+            document.addEventListener('input', function (e) {
+                if (e.target && e.target.matches && e.target.matches('input[type="date"]')) {
+                    window.updateIndonesianDateInput(e.target);
+                }
+            });
+
+            document.addEventListener('change', function (e) {
+                if (e.target && e.target.matches && e.target.matches('input[type="date"]')) {
+                    window.updateIndonesianDateInput(e.target);
+                }
+            });
+
+            document.addEventListener('click', function (e) {
+                if (e.target && e.target.matches && e.target.matches('input[type="date"]') && !e.target.disabled && !e.target.readOnly) {
+                    if (typeof e.target.showPicker === 'function') {
+                        try {
+                            e.target.showPicker();
+                        } catch (err) {}
+                    }
+                }
+            });
+
+            document.addEventListener('shown.bs.modal', function (e) {
+                if (e.target) {
+                    window.syncIndonesianDateInputs(e.target);
+                }
+            });
         });
     </script>
     @stack('scripts')

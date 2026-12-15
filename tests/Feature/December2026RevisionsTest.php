@@ -153,8 +153,8 @@ class December2026RevisionsTest extends TestCase
         $this->assertFalse(Schema::hasColumn('temporary_user', 'last_sent_at'));
         $this->assertFalse(Schema::hasColumn('temporary_user', 'expires_at'));
 
-        // booking: tanpa parent_booking_id dan type
-        $this->assertFalse(Schema::hasColumn('booking', 'parent_booking_id'));
+        // booking: parent_booking_id tersedia untuk mengamankan slot lama saat reschedule; kolom type tetap dihapus
+        $this->assertTrue(Schema::hasColumn('booking', 'parent_booking_id'));
         $this->assertFalse(Schema::hasColumn('booking', 'type'));
 
         // schedule_session: tanpa created_at dan updated_at
@@ -733,30 +733,35 @@ class December2026RevisionsTest extends TestCase
         ])->assertRedirect();
 
         $booking->refresh();
-        $this->assertSame(BookingStatus::PENDING_KALAB, $booking->status);
+        $this->assertSame(BookingStatus::APPROVED, $booking->status);
+        $rescheduleBooking = $booking->activePendingReschedule();
+        $this->assertNotNull($rescheduleBooking);
+        $this->assertSame(BookingStatus::PENDING_KALAB, $rescheduleBooking->status);
 
-        $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $booking), [
+        $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $rescheduleBooking), [
             'checklist_mode' => '1',
             'status' => 'rejected',
             'approved_details' => [],
             'notes' => 'Ditolak semua karena jadwal maintenance',
         ])->assertRedirect();
 
+        // Reschedule ditolak -> child berstatus REJECTED, sedangkan booking asal tetap APPROVED
+        $rescheduleBooking->refresh();
         $booking->refresh();
-        $this->assertSame(BookingStatus::REJECTED, $booking->status);
+        $this->assertSame(BookingStatus::APPROVED, $booking->status);
+        $this->assertSame(BookingStatus::REJECTED, $rescheduleBooking->status);
         $this->assertSame(
             [BookingDetailStatus::REJECTED->value, BookingDetailStatus::REJECTED->value],
-            $booking->details()->pluck('status')->map(fn ($s) => $s instanceof BookingDetailStatus ? $s->value : (int) $s)->all()
+            $rescheduleBooking->details()->pluck('status')->map(fn ($s) => $s instanceof BookingDetailStatus ? $s->value : (int) $s)->all()
         );
 
-        // Pastikan di tabel riwayat tampil Ditolak (TIDAK PERNAH Selesai / Diterima) dan di detail juga Ditolak
+        // Pastikan di tabel riwayat dan detail child tampil Ditolak (TIDAK PERNAH Selesai)
         $this->actingAs($visitor)->get(route('bookings.index'))
             ->assertOk()
             ->assertDontSee('Selesai')
-            ->assertDontSee('>Diterima</div>', false)
             ->assertSee('>Ditolak</div>', false);
 
-        $this->actingAs($visitor)->get(route('bookings.show', $booking))
+        $this->actingAs($visitor)->get(route('bookings.show', $rescheduleBooking))
             ->assertOk()
             ->assertSee('<span class="badge text-bg-danger fs-6">Ditolak</span>', false)
             ->assertDontSee('>Selesai<', false)
