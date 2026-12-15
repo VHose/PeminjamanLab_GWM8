@@ -63,10 +63,10 @@
                         <div class="text-secondary small">Tujuan Kegiatan</div>
                         <div class="fw-normal">{{ $booking->purpose }}</div>
                     </div>
-                    @if($booking->decision_note ?? $booking->notes ?? null)
+                    @if($booking->decision_note)
                         <div class="col-12">
                             <div class="text-secondary small">Catatan / Alasan Keputusan</div>
-                            <div class="alert alert-light border mb-0 text-danger fw-semibold">{{ $booking->decision_note ?? $booking->notes }}</div>
+                            <div class="alert alert-light border mb-0 text-danger fw-semibold">{{ $booking->decision_note }}</div>
                         </div>
                     @endif
                 </div>

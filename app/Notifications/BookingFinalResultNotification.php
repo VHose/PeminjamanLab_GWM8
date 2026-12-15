@@ -2,7 +2,6 @@
 
 namespace App\Notifications;
 
-use App\Enums\BookingDetailStatus;
 use App\Models\Booking;
 use App\Notifications\Concerns\FormatsBookingDetails;
 use Illuminate\Bus\Queueable;
@@ -37,8 +36,8 @@ class BookingFinalResultNotification extends Notification implements ShouldQueue
             ->line("Pengajuan peminjaman laboratorium Anda (ID: #{$this->booking->id}) telah selesai diproses.")
             ->line("Status Keseluruhan: {$statusText}");
 
-        if ($this->booking->notes) {
-            $message->line("Catatan / Alasan: {$this->booking->notes}");
+        if ($this->booking->decision_note) {
+            $message->line("Catatan / Alasan: {$this->booking->decision_note}");
         }
 
         $message->line('Detail per Ruangan:');
@@ -46,9 +45,6 @@ class BookingFinalResultNotification extends Notification implements ShouldQueue
             $dStatus = 'Menunggu';
             if ($detail->status !== null) {
                 $dStatus = $detail->status->label();
-                if ($detail->status === BookingDetailStatus::REJECTED && $detail->notes) {
-                    $dStatus .= " (Alasan: {$detail->notes})";
-                }
             }
             $roomName = $this->resolveRoomDisplayName($detail);
             $message->line("- Ruangan {$roomName} ({$this->formatBookingDetailTime($detail)}): {$dStatus}");

@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Enums\BookingDetailStatus;
 use App\Enums\BookingStatus;
-use App\Http\Middleware\EnsureVisitorApproved;
 use App\Models\ActivityLog;
 use App\Models\Booking;
 use App\Models\BookingAttachment;
@@ -96,19 +95,7 @@ class BookingController extends Controller
         }
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('id', 'like', "%{$search}%")
-                  ->orWhere('pic_name', 'like', "%{$search}%")
-                  ->orWhere('purpose', 'like', "%{$search}%")
-                  ->orWhereHas('user', function ($uq) use ($search) {
-                      $uq->where('name', 'like', "%{$search}%")
-                        ->orWhere('email', 'like', "%{$search}%");
-                  })
-                  ->orWhereHas('details.room', function ($rq) use ($search) {
-                      $rq->where('name', 'like', "%{$search}%")
-                        ->orWhere('id', 'like', "%{$search}%");
-                  });
-            });
+            $query->search($search);
         }
 
         $bookings = $query
@@ -120,23 +107,12 @@ class BookingController extends Controller
             'bookings',
             'allPeriods',
             'defaultPeriodId',
-            'rooms',
-            'periodId',
-            'roomId',
-            'status',
-            'dateFrom',
-            'dateTo',
-            'search'
+            'rooms'
         ));
     }
 
-    public function create(): View|RedirectResponse
+    public function create(): View
     {
-        $redirect = $this->visitorAccessRedirect(request()->user());
-        if ($redirect) {
-            return $redirect;
-        }
-
         $rooms = Room::where('is_active', true)->orderBy('id')->get();
 
         return view('bookings.create', compact('rooms'));
@@ -152,23 +128,14 @@ class BookingController extends Controller
 
         $booking->load(['details.room', 'user', 'attachments']);
 
-        if ($booking->status instanceof BookingStatus) {
-            $statusVal = $booking->status->value;
-        } else {
-            $statusVal = (int) $booking->status;
-        }
+        $statusVal = $booking->statusValue();
         $canApproveKaprodi = $user->hasRole('Kepala_Prodi') && $statusVal === BookingStatus::PENDING_KAPRODI->value;
         $canApproveKalab = $user->hasRole('Kepala_Lab') && $statusVal === BookingStatus::PENDING_KALAB->value;
 
         $detailMeta = [];
 
         foreach ($booking->details as $dt) {
-            if ($dt->status instanceof BookingDetailStatus) {
-                $dStatusVal = $dt->status->value;
-            } else {
-                $dStatusVal = (int) $dt->status;
-            }
-            $isPending = $dStatusVal === BookingDetailStatus::PENDING->value;
+            $isPending = $dt->statusValue() === BookingDetailStatus::PENDING->value;
 
             $lock = null;
             $isAvail = true;
@@ -190,13 +157,9 @@ class BookingController extends Controller
         return view('bookings.show', compact('booking', 'canApproveKaprodi', 'canApproveKalab', 'detailMeta'));
     }
 
-    public function change(Booking $booking): View|RedirectResponse
+    public function change(Booking $booking): View
     {
         $user = request()->user();
-        $redirect = $this->visitorAccessRedirect($user);
-        if ($redirect) {
-            return $redirect;
-        }
 
         $canChange = $booking->canBeChangedBy($user);
 
@@ -210,10 +173,6 @@ class BookingController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $user = $request->user();
-        $redirect = $this->visitorAccessRedirect($user);
-        if ($redirect) {
-            return $redirect;
-        }
 
         $data = $this->validateBookingPayload($request, false);
         $isInternal = $user->isInternal();
@@ -225,18 +184,7 @@ class BookingController extends Controller
         [$bookingStatus, $detailStatus] = $this->determineInitialStatuses(false, $isInternal, $bypassApproval, $data['slots']);
 
         $booking = DB::transaction(function () use ($request, $user, $data, $validFile, $bookingStatus, $detailStatus) {
-            foreach ($data['slots'] as $slot) {
-                $start = Carbon::parse("{$slot['date']} {$slot['start']}");
-                $end = Carbon::parse("{$slot['date']} {$slot['end']}");
-
-                BookingDetail::lockRoomDate($slot['room_id'], $slot['date']);
-
-                if (! BookingDetail::isSlotAvailable($slot['room_id'], $start, $end)) {
-                    throw ValidationException::withMessages([
-                        'slots' => "Ruangan {$slot['room_id']} pada tanggal {$slot['date']} ({$slot['start']} - {$slot['end']}) sudah terisi oleh jadwal kuliah atau peminjaman lain.",
-                    ]);
-                }
-            }
+            $this->lockAndAssertSlotsAvailable($data['slots'], null);
 
             $booking = Booking::create([
                 'user_id' => $user->id,
@@ -247,16 +195,7 @@ class BookingController extends Controller
                 'decision_note' => null,
             ]);
 
-            foreach ($data['slots'] as $slot) {
-                BookingDetail::create([
-                    'booking_id' => $booking->id,
-                    'room_id' => $slot['room_id'],
-                    'booking_date' => $slot['date'],
-                    'start_time' => $slot['start'] . ':00',
-                    'end_time' => $slot['end'] . ':00',
-                    'status' => $detailStatus,
-                ]);
-            }
+            $this->createBookingDetails($booking, $data['slots'], $detailStatus);
 
             if ($validFile) {
                 $originalName = mb_substr($validFile->getClientOriginalName(), 0, 100);
@@ -289,10 +228,6 @@ class BookingController extends Controller
     public function update(Request $request, Booking $booking): RedirectResponse
     {
         $user = $request->user();
-        $redirect = $this->visitorAccessRedirect($user);
-        if ($redirect) {
-            return $redirect;
-        }
 
         abort_unless(
             $booking->canBeChangedBy($user),
@@ -311,31 +246,11 @@ class BookingController extends Controller
         [$bookingStatus, $detailStatus] = $this->determineInitialStatuses(true, $isInternal, $bypassApproval, $data['slots']);
 
         DB::transaction(function () use ($request, $user, $booking, $data, $bookingStatus, $detailStatus): void {
-            foreach ($data['slots'] as $slot) {
-                $start = Carbon::parse("{$slot['date']} {$slot['start']}");
-                $end = Carbon::parse("{$slot['date']} {$slot['end']}");
-
-                BookingDetail::lockRoomDate($slot['room_id'], $slot['date']);
-
-                if (! BookingDetail::isSlotAvailable($slot['room_id'], $start, $end, $booking->id)) {
-                    throw ValidationException::withMessages([
-                        'slots' => "Ruangan {$slot['room_id']} pada tanggal {$slot['date']} ({$slot['start']} - {$slot['end']}) sudah terisi oleh jadwal kuliah atau peminjaman lain.",
-                    ]);
-                }
-            }
+            $this->lockAndAssertSlotsAvailable($data['slots'], $booking->id);
 
             $booking->details()->delete();
 
-            foreach ($data['slots'] as $slot) {
-                BookingDetail::create([
-                    'booking_id' => $booking->id,
-                    'room_id' => $slot['room_id'],
-                    'booking_date' => $slot['date'],
-                    'start_time' => $slot['start'] . ':00',
-                    'end_time' => $slot['end'] . ':00',
-                    'status' => $detailStatus,
-                ]);
-            }
+            $this->createBookingDetails($booking, $data['slots'], $detailStatus);
 
             $booking->update([
                 'pic_name' => $data['pic_name'],
@@ -427,37 +342,44 @@ class BookingController extends Controller
         return Storage::disk('local')->response($attachment->path, $attachment->original_name);
     }
 
-    private function visitorAccessRedirect(?User $user): ?RedirectResponse
+    private function lockAndAssertSlotsAvailable(array $slots, ?int $excludeBookingId): void
     {
-        return EnsureVisitorApproved::checkAccess(request(), $user);
+        foreach ($slots as $slot) {
+            $start = Carbon::parse("{$slot['date']} {$slot['start']}");
+            $end = Carbon::parse("{$slot['date']} {$slot['end']}");
+
+            BookingDetail::lockRoomDate($slot['room_id'], $slot['date']);
+
+            if (! BookingDetail::isSlotAvailable($slot['room_id'], $start, $end, $excludeBookingId)) {
+                throw ValidationException::withMessages([
+                    'slots' => "Ruangan {$slot['room_id']} pada tanggal {$slot['date']} ({$slot['start']} - {$slot['end']}) sudah terisi oleh jadwal kuliah atau peminjaman lain.",
+                ]);
+            }
+        }
+    }
+
+    private function createBookingDetails(Booking $booking, array $slots, BookingDetailStatus $detailStatus): void
+    {
+        foreach ($slots as $slot) {
+            BookingDetail::create([
+                'booking_id' => $booking->id,
+                'room_id' => $slot['room_id'],
+                'booking_date' => $slot['date'],
+                'start_time' => $slot['start'] . ':00',
+                'end_time' => $slot['end'] . ':00',
+                'status' => $detailStatus,
+            ]);
+        }
     }
 
     private function applyChangeDefaults(Request $request, Booking $parentBooking, User $user): void
     {
-        if (! $request->filled('pic_name') && $request->filled('requester_name')) {
-            $request->merge(['pic_name' => $request->input('requester_name')]);
-        }
         if (! $request->filled('pic_name')) {
-            $defaultPicName = $parentBooking->pic_name;
-            if (! $defaultPicName) {
-                $defaultPicName = $parentBooking->requester_name;
-            }
-            if (! $defaultPicName) {
-                $defaultPicName = $user->name;
-            }
-            if (! $defaultPicName) {
-                $defaultPicName = 'Peminjam';
-            }
+            $defaultPicName = $parentBooking->pic_name ?: $user->name ?: 'Peminjam';
             $request->merge(['pic_name' => $defaultPicName]);
         }
         if (! $request->filled('pic_phone')) {
-            $defaultPhone = $parentBooking->pic_phone;
-            if (! $defaultPhone) {
-                $defaultPhone = $user->phone;
-            }
-            if (! $defaultPhone) {
-                $defaultPhone = '08123456789';
-            }
+            $defaultPhone = $parentBooking->pic_phone ?: $user->phone ?: '08123456789';
             $request->merge(['pic_phone' => $defaultPhone]);
         }
         if (! $request->filled('purpose')) {

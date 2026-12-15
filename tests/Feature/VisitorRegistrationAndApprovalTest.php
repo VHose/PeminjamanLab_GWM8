@@ -283,7 +283,7 @@ class VisitorRegistrationAndApprovalTest extends TestCase
             'pic_name' => 'Owner Peminjaman',
             'pic_phone' => '08123456789',
             'purpose' => 'Uji Coba Pembatalan',
-            'status' => BookingStatus::PENDING_PRODI,
+            'status' => BookingStatus::PENDING_KAPRODI,
         ]);
 
         // Other user cannot cancel (403)

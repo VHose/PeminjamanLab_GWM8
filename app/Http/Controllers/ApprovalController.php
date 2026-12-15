@@ -24,7 +24,7 @@ class ApprovalController extends Controller
         $isKalab = $user->hasRole('Kepala_Lab');
         $search = $request->input('search');
 
-        $query = Booking::with(['details.room', 'requester', 'attachments']);
+        $query = Booking::with(['details.room', 'user', 'attachments']);
 
         if ($isKaprodi && $isKalab) {
             $query->whereIn('status', [BookingStatus::PENDING_KAPRODI, BookingStatus::PENDING_KALAB]);
@@ -37,19 +37,7 @@ class ApprovalController extends Controller
         }
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('id', 'like', "%{$search}%")
-                  ->orWhere('pic_name', 'like', "%{$search}%")
-                  ->orWhere('purpose', 'like', "%{$search}%")
-                  ->orWhereHas('user', function ($u) use ($search) {
-                      $u->where('name', 'like', "%{$search}%")
-                        ->orWhere('email', 'like', "%{$search}%");
-                  })
-                  ->orWhereHas('details.room', function ($r) use ($search) {
-                      $r->where('id', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%");
-                  });
-            });
+            $query->search($search);
         }
 
         $allPeriods = Period::orderByDesc('start_date')->get();
@@ -63,12 +51,7 @@ class ApprovalController extends Controller
             $maxQueue = 1;
 
             foreach ($pb->details as $dt) {
-                if ($dt->status instanceof BookingDetailStatus) {
-                    $dStatus = $dt->status->value;
-                } else {
-                    $dStatus = (int) $dt->status;
-                }
-                if ($dStatus !== BookingDetailStatus::PENDING->value) {
+                if ($dt->statusValue() !== BookingDetailStatus::PENDING->value) {
                     continue;
                 }
 
@@ -97,7 +80,6 @@ class ApprovalController extends Controller
             'pendingBookings',
             'isKaprodi',
             'isKalab',
-            'search',
             'allPeriods',
             'rooms',
             'bookingQueueMeta'
@@ -109,122 +91,62 @@ class ApprovalController extends Controller
         abort_unless($request->user()->hasRole('Kepala_Prodi'), 403);
         abort_unless($booking->status === BookingStatus::PENDING_KAPRODI, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kaprodi.');
 
-        if ($request->boolean('checklist_mode')) {
-            [$toApprove, $toReject, $notes] = $this->partitionChecklistDetails($request, $booking);
+        [$toApprove, $toReject, $notes] = $this->partitionChecklistDetails($request, $booking);
 
-            $outcome = DB::transaction(function () use ($request, $booking, $toApprove, $toReject, $notes) {
-                $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
-                abort_unless($lockedBooking->status === BookingStatus::PENDING_KAPRODI, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kaprodi.');
-
-                foreach ($toApprove as $dt) {
-                    $this->ensureNoBlockingQueueLock($dt);
-                }
-
-                foreach ($toReject as $dt) {
-                    $dt->update(['status' => BookingDetailStatus::REJECTED]);
-                }
-
-                if ($toApprove->isNotEmpty()) {
-                    $decisionNote = $lockedBooking->decision_note;
-                    if ($notes) {
-                        $decisionNote = $notes;
-                    }
-                    $lockedBooking->update([
-                        'status' => BookingStatus::PENDING_KALAB,
-                        'decision_note' => $decisionNote,
-                    ]);
-
-                    $approvedRooms = $toApprove->pluck('room_id')->join(', ');
-                    $rejectedRooms = $toReject->pluck('room_id')->join(', ');
-                    $rejectedSuffix = '';
-                    if ($rejectedRooms !== '') {
-                        $rejectedSuffix = " (ditolak: [{$rejectedRooms}])";
-                    }
-                    $desc = "Disetujui oleh Kaprodi untuk ruangan [{$approvedRooms}]{$rejectedSuffix}, diteruskan ke Kepala Lab.";
-
-                    ActivityLog::record($request->user()->id, 'approve', 'booking', (string) $lockedBooking->id, $desc, $request->ip());
-
-                    return 'forward';
-                }
-
-                $lockedBooking->update([
-                    'status' => BookingStatus::REJECTED,
-                    'decision_note' => $notes,
-                ]);
-
-                ActivityLog::record(
-                    $request->user()->id,
-                    'reject',
-                    'booking',
-                    (string) $lockedBooking->id,
-                    'Ditolak oleh Kepala Program Studi. Alasan: ' . $notes,
-                    $request->ip()
-                );
-
-                return 'reject';
-            });
-
-            $booking->refresh();
-            if ($outcome === 'forward') {
-                $booking->notifyKaprodiApproved();
-            } else {
-                $booking->notifyFinalResult();
-            }
-
-            return redirect()->route('approvals.index')->with('success', 'Keputusan Kaprodi berhasil disimpan.');
-        }
-
-        $data = $request->validate([
-            'status' => 'required|in:approved,rejected',
-            'notes' => 'nullable|required_if:status,rejected|string|max:150',
-        ]);
-
-        DB::transaction(function () use ($data, $request, $booking) {
+        $outcome = DB::transaction(function () use ($request, $booking, $toApprove, $toReject, $notes) {
             $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedBooking->status === BookingStatus::PENDING_KAPRODI, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kaprodi.');
 
-            if ($data['status'] === 'approved') {
-                $pendingDetails = $lockedBooking->details()->where('status', BookingDetailStatus::PENDING)->get();
-                foreach ($pendingDetails as $dt) {
-                    $this->ensureNoBlockingQueueLock($dt);
-                }
-
-                $lockedBooking->update(['status' => BookingStatus::PENDING_KALAB]);
-
-                ActivityLog::record(
-                    $request->user()->id,
-                    'approve',
-                    'booking',
-                    (string) $lockedBooking->id,
-                    'Disetujui oleh Kepala Program Studi, diteruskan ke Kepala Lab.',
-                    $request->ip()
-                );
-            } else {
-                $lockedBooking->update([
-                    'status' => BookingStatus::REJECTED,
-                    'notes' => $data['notes'],
-                ]);
-                $lockedBooking->details()->update(['status' => BookingDetailStatus::REJECTED]);
-
-                ActivityLog::record(
-                    $request->user()->id,
-                    'reject',
-                    'booking',
-                    (string) $lockedBooking->id,
-                    'Ditolak oleh Kepala Program Studi. Alasan: ' . $data['notes'],
-                    $request->ip()
-                );
+            foreach ($toApprove as $dt) {
+                $this->ensureNoBlockingQueueLock($dt);
             }
+
+            foreach ($toReject as $dt) {
+                $dt->update(['status' => BookingDetailStatus::REJECTED]);
+            }
+
+            if ($toApprove->isNotEmpty()) {
+                $decisionNote = $notes ?: $lockedBooking->decision_note;
+                $lockedBooking->update([
+                    'status' => BookingStatus::PENDING_KALAB,
+                    'decision_note' => $decisionNote,
+                ]);
+
+                $approvedRooms = $toApprove->pluck('room_id')->join(', ');
+                $rejectedRooms = $toReject->pluck('room_id')->join(', ');
+                $rejectedSuffix = $rejectedRooms !== '' ? " (ditolak: [{$rejectedRooms}])" : '';
+                $desc = "Disetujui oleh Kaprodi untuk ruangan [{$approvedRooms}]{$rejectedSuffix}, diteruskan ke Kepala Lab.";
+
+                ActivityLog::record($request->user()->id, 'approve', 'booking', (string) $lockedBooking->id, $desc, $request->ip());
+
+                return 'forward';
+            }
+
+            $lockedBooking->update([
+                'status' => BookingStatus::REJECTED,
+                'decision_note' => $notes,
+            ]);
+
+            ActivityLog::record(
+                $request->user()->id,
+                'reject',
+                'booking',
+                (string) $lockedBooking->id,
+                'Ditolak oleh Kepala Program Studi. Alasan: ' . $notes,
+                $request->ip()
+            );
+
+            return 'reject';
         });
 
         $booking->refresh();
-        if ($data['status'] === 'approved') {
+        if ($outcome === 'forward') {
             $booking->notifyKaprodiApproved();
         } else {
             $booking->notifyFinalResult();
         }
 
-        return back()->with('success', 'Keputusan Kaprodi berhasil disimpan.');
+        return redirect()->route('approvals.index')->with('success', 'Keputusan Kaprodi berhasil disimpan.');
     }
 
     public function decideKalab(Request $request, Booking $booking): RedirectResponse
@@ -305,77 +227,6 @@ class ApprovalController extends Controller
         }
 
         return redirect()->route('approvals.index')->with('success', 'Keputusan Kepala Lab berhasil disimpan.');
-    }
-
-    public function decideKalabDetail(Request $request, BookingDetail $detail): RedirectResponse
-    {
-        abort_unless($request->user()->hasRole('Kepala_Lab'), 403);
-
-        $booking = $detail->booking;
-        abort_unless($booking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
-
-        $data = $request->validate([
-            'status' => 'required|in:approved,rejected',
-            'notes' => 'nullable|required_if:status,rejected|string|max:150',
-        ]);
-
-        DB::transaction(function () use ($data, $request, $detail, $booking) {
-            $lockedBooking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
-            abort_unless($lockedBooking->status === BookingStatus::PENDING_KALAB, 400, 'Pengajuan ini tidak sedang menunggu persetujuan Kepala Lab.');
-
-            if ($data['status'] === 'approved') {
-                $this->ensureSlotLockFreeAndAvailable($detail, null);
-                $newDetailStatus = BookingDetailStatus::APPROVED;
-                $action = 'approve';
-                $verb = 'Disetujui';
-            } else {
-                $newDetailStatus = BookingDetailStatus::REJECTED;
-                $action = 'reject';
-                $verb = 'Ditolak';
-            }
-
-            $detail->update(['status' => $newDetailStatus]);
-
-            if (! empty($data['notes'])) {
-                $lockedBooking->update(['decision_note' => $data['notes']]);
-            }
-
-            $lockedBooking->touch();
-
-            $reasonSuffix = '';
-            if (! empty($data['notes'])) {
-                $reasonSuffix = " Alasan: {$data['notes']}";
-            }
-            ActivityLog::record(
-                $request->user()->id,
-                $action,
-                'booking_detail',
-                (string) $detail->booking_id,
-                "{$verb} per ruangan {$detail->room_id} oleh Kalab.{$reasonSuffix}",
-                $request->ip()
-            );
-
-            $hasPendingDetails = $lockedBooking->details()->where('status', BookingDetailStatus::PENDING)->exists();
-            if (! $hasPendingDetails) {
-                $hasAnyApproved = $lockedBooking->details()->where('status', BookingDetailStatus::APPROVED)->exists();
-
-                if ($hasAnyApproved) {
-                    $lockedBooking->update(['status' => BookingStatus::APPROVED]);
-                } else {
-                    $lockedBooking->update([
-                        'status' => BookingStatus::REJECTED,
-                        'notes' => 'Semua ruangan ditolak oleh Kepala Lab.',
-                    ]);
-                }
-            }
-        });
-
-        $booking->refresh();
-        if ($booking->status === BookingStatus::APPROVED || $booking->status === BookingStatus::REJECTED) {
-            $booking->notifyFinalResult();
-        }
-
-        return back()->with('success', 'Keputusan untuk ruangan berhasil disimpan.');
     }
 
     private function partitionChecklistDetails(Request $request, Booking $booking): array

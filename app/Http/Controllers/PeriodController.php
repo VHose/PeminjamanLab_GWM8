@@ -48,7 +48,6 @@ class PeriodController extends Controller
                 $request->ip()
             );
         });
-        Period::flushActiveCache();
 
         return redirect()->route('admin.periods.index')
             ->with('success', 'Periode semester berhasil ditambahkan.');
@@ -89,7 +88,6 @@ class PeriodController extends Controller
                 $request->ip()
             );
         });
-        Period::flushActiveCache();
 
         return redirect()->route('admin.periods.index')
             ->with('success', 'Periode semester berhasil diperbarui.');
@@ -120,7 +118,6 @@ class PeriodController extends Controller
                 $request->ip()
             );
         });
-        Period::flushActiveCache();
 
         return back()->with('success', 'Status aktif periode berhasil diperbarui.');
     }
@@ -132,7 +129,6 @@ class PeriodController extends Controller
         }
 
         $period->update(['is_active' => false]);
-        Period::flushActiveCache();
 
         ActivityLog::record(
             $request->user()->id,

@@ -63,8 +63,8 @@
                         <tr data-dates="{{ $rowDates }}" data-rooms="{{ $rowRooms }}">
                             <td>
                                 <div class="fw-bold">{{ $booking->requester_name }}</div>
-                                @if($booking->requester)
-                                    <div class="small text-muted text-break">{{ $booking->requester->email }}</div>
+                                @if($booking->user)
+                                    <div class="small text-muted text-break">{{ $booking->user->email }}</div>
                                 @endif
                                 <div class="small text-secondary">{{ \App\Support\DateFormatter::shortDateTime($booking->created_at) }}</div>
                                 @if($isKaprodi && $isKalab)

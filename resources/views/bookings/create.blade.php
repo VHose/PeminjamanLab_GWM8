@@ -9,7 +9,6 @@
 
         <form method="post" action="{{ route('bookings.store') }}" id="bookingForm" enctype="multipart/form-data">
             @csrf
-            <input type="hidden" name="type" value="new">
 
             <div class="card shadow-sm border-0 mb-4">
                 <div class="card-header bg-white py-3">
@@ -19,7 +18,7 @@
                     <div class="row g-3">
                         <div class="col-md-8">
                             <label class="form-label fw-semibold">Nama Peminjam / Penanggung Jawab / Instansi (PIC) <span class="text-danger">*</span></label>
-                            <input class="form-control @error('pic_name') is-invalid @enderror" name="pic_name" maxlength="70" value="{{ old('pic_name', old('requester_name', auth()->user()->name)) }}" placeholder="Contoh: Valentino Hose / Himpunan IF" required>
+                            <input class="form-control @error('pic_name') is-invalid @enderror" name="pic_name" maxlength="70" value="{{ old('pic_name', auth()->user()->name) }}" placeholder="Contoh: Valentino Hose / Himpunan IF" required>
                             @error('pic_name')
                                 <div class="invalid-feedback">{{ $message }}</div>
                             @enderror
@@ -130,7 +129,6 @@
                                         <label class="form-label fw-semibold">Hari & Tanggal (Senin - Sabtu) <span class="text-danger">*</span></label>
                                         <input class="form-control date-input" type="date" name="slots[{{ $idx }}][date]" value="{{ $selDate }}" min="{{ $minDateStr }}" required>
                                         <div class="form-text small text-muted">
-                                            <i class="bi bi-info-circle me-1"></i>
                                             @if($isInternalUser)
                                                 Internal: dapat mengajukan mulai hari ini (Senin - Sabtu).
                                             @else
@@ -227,19 +225,10 @@ async function loadAvailability(slotItem) {
         return;
     }
 
-    try {
-        const response = await fetch(`{{ route('availability') }}?room_id=${roomId}&date=${dateVal}`);
-        const data = await response.json();
-
-        slotItem.dataset.unavailable = JSON.stringify(data.unavailable || []);
-        slotItem.dataset.pending = JSON.stringify(data.pending || []);
+    await window.fetchBookingSlotAvailability(`{{ route('availability') }}`, slotItem, roomId, dateVal, function () {
         alertBox.style.display = 'none';
         updatePreviews();
-    } catch (err) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.textContent = 'Gagal memeriksa ketersediaan ruangan.';
-        alertBox.style.display = 'block';
-    }
+    });
 }
 
 function updatePreviews() {
@@ -318,11 +307,7 @@ function updatePreviews() {
                 if (overlaps.length > 0) {
                     isBentrok = true;
                     const details = overlaps.map(function (o) {
-                        let extraNote = '';
-                        if (o.notes) {
-                            extraNote = ' (' + o.notes + ')';
-                        }
-                        return o.start + '-' + o.end + extraNote;
+                        return o.start + '-' + o.end;
                     }).join(', ');
                     conflictMsg = 'Bentrok dengan jadwal yang sudah ada: ' + details + '.';
                 }
@@ -364,51 +349,30 @@ function updatePreviews() {
 
             if (isBentrok) {
                 badgeHtml = '<span class="badge text-bg-danger fs-6">Jadwal Bentrok</span>';
-                statusNote = '<div class="text-danger small mt-1 fw-semibold"><i class="bi bi-x-circle me-1"></i>' + conflictMsg + '</div>';
+                statusNote = '<div class="text-danger small mt-1 fw-semibold">' + conflictMsg + '</div>';
                 cardBorderClass = 'border-danger';
                 cardHeaderClass = 'bg-danger text-white';
                 conflictBadgeHtml = '<span class="badge bg-light text-danger fw-bold">JADWAL BENTROK</span>';
             } else if (isPendingQueue) {
                 badgeHtml = '<span class="badge text-bg-warning text-dark fs-6">Antrian Pengajuan</span>';
-                statusNote = '<div class="text-secondary small mt-1"><i class="bi bi-info-circle me-1"></i>' + pendingMsg + '</div>';
+                statusNote = '<div class="text-secondary small mt-1">' + pendingMsg + '</div>';
             } else {
                 badgeHtml = '<span class="badge text-bg-success fs-6">Siap Diajukan</span>';
-                statusNote = '<div class="text-success small mt-1"><i class="bi bi-check-circle me-1"></i>Jadwal dan ruangan tersedia</div>';
+                statusNote = '<div class="text-success small mt-1">Jadwal dan ruangan tersedia</div>';
             }
 
-            tablesHtml += `
-                <div class="card mb-3 border ${cardBorderClass}">
-                    <div class="card-header ${cardHeaderClass} py-2 fw-semibold d-flex justify-content-between align-items-center">
-                        <span>Peminjaman Ruangan #${index + 1}: ${roomCode} (${startTime} - ${endTime})</span>
-                        ${conflictBadgeHtml}
-                    </div>
-                    <div class="card-body p-0">
-                        <table class="table table-bordered table-sm mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>Laboratorium</th>
-                                    <th>Tanggal</th>
-                                    <th>Waktu Mulai</th>
-                                    <th>Waktu Selesai</th>
-                                    <th>Status Ketersediaan</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td class="fw-bold">${roomCode}</td>
-                                    <td>${dateVal}</td>
-                                    <td>${startTime}</td>
-                                    <td>${endTime}</td>
-                                    <td>
-                                        ${badgeHtml}
-                                        ${statusNote}
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            `;
+            tablesHtml += window.renderBookingPreviewCard({
+                borderClass: cardBorderClass,
+                headerClass: cardHeaderClass,
+                titleHtml: `Peminjaman Ruangan #${index + 1}: ${roomCode} (${startTime} - ${endTime})`,
+                headerExtra: conflictBadgeHtml,
+                statusHeader: 'Status Ketersediaan',
+                roomCode: roomCode,
+                dateVal: dateVal,
+                startTime: startTime,
+                endTime: endTime,
+                statusHtml: badgeHtml + statusNote,
+            });
         }
     });
 

@@ -51,16 +51,11 @@ class StorePeriodHolidayRequest extends FormRequest
                 $v->errors()->add('start_date', "Tanggal libur harus berada di dalam rentang periode ({$period->start_date->format('d/m/Y')} - {$period->end_date->format('d/m/Y')}).");
             }
 
-            $originalStartDate = $this->input('original_start_date');
             $overlapQuery = PeriodHoliday::where('period_id', $periodId)
                 ->where(function ($q) use ($startDate, $endDate) {
                     $q->where('start_date', '<=', $endDate)
                       ->where('end_date', '>=', $startDate);
                 });
-
-            if ($originalStartDate) {
-                $overlapQuery->where('start_date', '!=', $originalStartDate);
-            }
 
             if ($overlapQuery->exists()) {
                 $v->errors()->add('start_date', 'Rentang tanggal libur bertabrakan (overlap) dengan hari libur lain pada periode ini.');

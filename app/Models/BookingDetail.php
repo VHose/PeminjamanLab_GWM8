@@ -186,7 +186,7 @@ class BookingDetail extends Model
         $activeSessions = ScheduleSession::activeForRoomOnDate((string) $roomId, $dateStr);
 
         foreach ($activeSessions as $session) {
-            $sessionStart = $session->effectiveStartTime();
+            $sessionStart = (string) ScheduleSession::padSeconds($session->effectiveStartTime());
             $sessionBlockedEnd = self::roundUpToBlock($session->effectiveEndTime()) . ':00';
 
             if ($sessionStart < $endTimeStr && $sessionBlockedEnd > $startTimeStr) {

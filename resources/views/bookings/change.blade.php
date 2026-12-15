@@ -125,7 +125,6 @@
                                     <label class="form-label fw-semibold">Hari & Tanggal <span class="text-danger">*</span></label>
                                     <input class="form-control date-input" type="date" name="slots[0][date]" min="{{ $minDateStr }}" required>
                                     <div class="form-text small text-muted">
-                                        <i class="bi bi-info-circle me-1"></i>
                                         @if($isInternalUser)
                                             Internal: dapat memilih mulai hari ini (Senin - Sabtu).
                                         @else
@@ -215,22 +214,9 @@ async function loadAvailability(slotItem) {
         return;
     }
 
-    try {
-        const response = await fetch(`{{ route('availability') }}?room_id=${roomId}&date=${dateVal}`);
-        const data = await response.json();
-
-        const unavailable = data.unavailable || [];
-        const pending = data.pending || [];
-
-        slotItem.dataset.unavailable = JSON.stringify(unavailable);
-        slotItem.dataset.pending = JSON.stringify(pending);
-
+    await window.fetchBookingSlotAvailability(`{{ route('availability') }}`, slotItem, roomId, dateVal, function () {
         populateStartTimes(slotItem);
-    } catch (err) {
-        alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.textContent = 'Gagal memeriksa ketersediaan ruangan.';
-        alertBox.style.display = 'block';
-    }
+    });
 }
 
 function isSlotBlocked(slotTime, unavailableList) {
@@ -362,35 +348,16 @@ function updatePreviews() {
 
         if (roomSelect.value && dateVal && startTime && endTime) {
             hasCompleteSlot = true;
-            tablesHtml += `
-                <div class="card mb-3 border">
-                    <div class="card-header bg-warning text-dark py-2 fw-semibold">
-                        Peminjaman ${roomCode} jam ${startTime}-${endTime}
-                    </div>
-                    <div class="card-body p-0">
-                        <table class="table table-bordered table-sm mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>Laboratorium</th>
-                                    <th>Tanggal</th>
-                                    <th>Waktu Mulai</th>
-                                    <th>Waktu Selesai</th>
-                                    <th>Status Form</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td class="fw-bold">${roomCode}</td>
-                                    <td>${dateVal}</td>
-                                    <td>${startTime}</td>
-                                    <td>${endTime}</td>
-                                    <td><span class="badge text-bg-warning">Jadwal Pengganti</span></td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            `;
+            tablesHtml += window.renderBookingPreviewCard({
+                headerClass: 'bg-warning text-dark',
+                titleHtml: `Peminjaman ${roomCode} jam ${startTime}-${endTime}`,
+                statusHeader: 'Status Form',
+                roomCode: roomCode,
+                dateVal: dateVal,
+                startTime: startTime,
+                endTime: endTime,
+                statusHtml: '<span class="badge text-bg-warning">Jadwal Pengganti</span>',
+            });
         }
     });
 

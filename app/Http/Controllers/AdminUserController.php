@@ -33,9 +33,6 @@ class AdminUserController extends Controller
         }
 
         $search = $request->query('search');
-        $roleFilter = $request->query('role_id');
-        $prodiFilter = $request->query('study_program_id');
-        $statusFilter = $request->query('is_active');
 
         $users = collect();
         if ($canManageUsers) {
@@ -66,11 +63,7 @@ class AdminUserController extends Controller
             'pendingVisitorBadgeCount',
             'allRoles',
             'studyPrograms',
-            'isCurrentUserAdmin',
-            'search',
-            'roleFilter',
-            'prodiFilter',
-            'statusFilter'
+            'isCurrentUserAdmin'
         ));
     }
 

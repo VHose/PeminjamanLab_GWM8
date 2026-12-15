@@ -515,46 +515,29 @@ $(document).ready(function () {
     const scheduleData = JSON.parse(atob(@json($scheduleFrontendPayload)));
     const schedulesMeta = scheduleData.schedules || {};
     scheduleData.sessions = (scheduleData.sessions || []).map(s => {
-        if (Array.isArray(s)) {
-            const meta = schedulesMeta[s[0]] || {};
-            return {
-                ...meta,
-                schedule_id: s[0],
-                week_no: s[1],
-                date: s[2],
-                is_active: Boolean(s[3]),
-                room_id: s[4],
-                start: s[5],
-                end: s[6],
-                default_date: s[7] || s[2],
-                override_room: s[8] || '',
-                override_start: s[9] || '',
-                override_end: s[10] || '',
-                note: s[11] || '',
-                toggle_url: `${sessionBaseUrl}/${s[0]}/${s[1]}/toggle`,
-                update_url: `${sessionBaseUrl}/${s[0]}/${s[1]}`,
-                search_text: '',
-            };
-        }
-        const meta = schedulesMeta[s.schedule_id] || {};
+        const meta = schedulesMeta[s[0]] || {};
         return {
             ...meta,
-            default_date: s.default_date || s.date,
-            override_room: s.override_room || '',
-            override_start: s.override_start || '',
-            override_end: s.override_end || '',
-            note: s.note || '',
-            ...s,
-            toggle_url: `${sessionBaseUrl}/${s.schedule_id}/${s.week_no}/toggle`,
-            update_url: `${sessionBaseUrl}/${s.schedule_id}/${s.week_no}`,
-            search_text: s.search_text || '',
+            schedule_id: s[0],
+            week_no: s[1],
+            date: s[2],
+            is_active: Boolean(s[3]),
+            room_id: s[4],
+            start: s[5],
+            end: s[6],
+            default_date: s[7] || s[2],
+            override_room: s[8] || '',
+            override_start: s[9] || '',
+            override_end: s[10] || '',
+            note: s[11] || '',
+            toggle_url: `${sessionBaseUrl}/${s[0]}/${s[1]}/toggle`,
+            update_url: `${sessionBaseUrl}/${s[0]}/${s[1]}`,
         };
     });
     const roomMap = Object.fromEntries((scheduleData.rooms || []).map(r => [r.id, r]));
     const STORAGE_KEY = 'lab_frozen_drag_slots_v1';
 
     let renderedRoomSig = @json($rooms->pluck('id')->join(','));
-    let currentSearchQuery = '';
     let isDragging = false;
     let dragRoomId = null;
     let dragDateVal = null;
@@ -756,12 +739,11 @@ $(document).ready(function () {
         const isDiff = String($('#schedulePeriodFilter').val() || '') !== String(def.period_id || '')
             || Number($('#scheduleWeekFilter').val() || 1) !== Number(def.week || 1)
             || Number($('#scheduleDayFilter').val() || 1) !== Number(def.day || 1)
-            || String($('#scheduleRoomFilter').val() || '') !== ''
-            || currentSearchQuery.trim() !== '';
+            || String($('#scheduleRoomFilter').val() || '') !== '';
         $('#btnResetScheduleFilter').toggleClass('d-none', !isDiff);
     }
 
-    function renderScheduleFrontend(updateHistory = true, isSearchOnly = false) {
+    function renderScheduleFrontend(updateHistory = true) {
         const selPeriodId = String($('#schedulePeriodFilter').val() || '');
         const periodObj = scheduleData.periods.find(function (p) { return String(p.id) === selPeriodId; }) || scheduleData.periods[0] || null;
         let calendar = [];
@@ -775,7 +757,6 @@ $(document).ready(function () {
 
         const selDay = Math.max(1, Math.min(6, Number($('#scheduleDayFilter').val() || 1)));
         const selRoomId = String($('#scheduleRoomFilter').val() || '');
-        const searchQuery = currentSearchQuery.trim().toLowerCase();
 
         let dayInfo = null;
         if (selectedWeek) {
@@ -821,15 +802,14 @@ $(document).ready(function () {
             daySessions = scheduleData.sessions.filter(function (s) {
                 return Number(s.period_id) === Number(periodObj.id)
                     && s.date === targetDateStr
-                    && (scheduleData.can_see_inactive || s.is_active)
-                    && (!searchQuery || (s.search_text || '').includes(searchQuery));
+                    && (scheduleData.can_see_inactive || s.is_active);
             });
         }
 
         let dayBookings = [];
         if (targetDateStr) {
             dayBookings = scheduleData.bookings.filter(function (b) {
-                return b.date === targetDateStr && (!searchQuery || (b.search_text || '').includes(searchQuery));
+                return b.date === targetDateStr;
             });
         }
 
@@ -867,7 +847,7 @@ $(document).ready(function () {
         });
 
         const nextRoomSig = visibleRooms.map(function (r) { return r.id; }).join(',');
-        const columnsChanged = !isSearchOnly && nextRoomSig !== renderedRoomSig;
+        const columnsChanged = nextRoomSig !== renderedRoomSig;
 
         if (columnsChanged) {
             if ($.fn.DataTable.isDataTable('#scheduleGridTable')) {
@@ -886,7 +866,7 @@ $(document).ready(function () {
         const minBookingDt = scheduleData.min_booking_datetime || '';
 
         const rowsHtml = timeSlots.map(function (slot, slotIdx) {
-            const isBookable = Boolean(targetDateStr) && !isSunday && (`${targetDateStr} ${slot.start}` >= minBookingDt) && !searchQuery;
+            const isBookable = Boolean(targetDateStr) && !isSunday && (`${targetDateStr} ${slot.start}` >= minBookingDt);
             let bookableFlag = 0;
             if (isBookable) {
                 bookableFlag = 1;
@@ -1029,7 +1009,6 @@ $(document).ready(function () {
         $('#scheduleWeekFilter').val(String(def.week || 1));
         $('#scheduleDayFilter').val(String(def.day || 1));
         $('#scheduleRoomFilter').val('');
-        currentSearchQuery = '';
         renderScheduleFrontend(true);
     });
 

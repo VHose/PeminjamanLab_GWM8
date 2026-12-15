@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\WeekType;
+use App\Support\DateFormatter;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -12,21 +13,6 @@ use InvalidArgumentException;
 class Period extends Model
 {
     protected $table = 'period';
-
-    private const INDONESIAN_MONTHS = [
-        1 => 'Januari',
-        2 => 'Februari',
-        3 => 'Maret',
-        4 => 'April',
-        5 => 'Mei',
-        6 => 'Juni',
-        7 => 'Juli',
-        8 => 'Agustus',
-        9 => 'September',
-        10 => 'Oktober',
-        11 => 'November',
-        12 => 'Desember',
-    ];
 
     protected $fillable = [
         'name',
@@ -39,16 +25,6 @@ class Period extends Model
         'is_active',
     ];
 
-    protected static function booted(): void
-    {
-        static::saved(static function () {
-            static::flushActiveCache();
-        });
-        static::deleted(static function () {
-            static::flushActiveCache();
-        });
-    }
-
     public static function activeId(): ?int
     {
         $val = static::where('is_active', true)->value('id');
@@ -57,11 +33,6 @@ class Period extends Model
         }
 
         return (int) $val;
-    }
-
-    public static function flushActiveCache(): void
-    {
-        User::flushRoleCache();
     }
 
     protected function casts(): array
@@ -272,14 +243,8 @@ class Period extends Model
     {
         $startDay = $start->day;
         $endDay = $end->day;
-        $startMonth = '';
-        if (isset(self::INDONESIAN_MONTHS[$start->month])) {
-            $startMonth = self::INDONESIAN_MONTHS[$start->month];
-        }
-        $endMonth = '';
-        if (isset(self::INDONESIAN_MONTHS[$end->month])) {
-            $endMonth = self::INDONESIAN_MONTHS[$end->month];
-        }
+        $startMonth = DateFormatter::monthName($start->month);
+        $endMonth = DateFormatter::monthName($end->month);
 
         if ($start->year !== $end->year) {
             return "{$startDay} {$startMonth} {$start->year} - {$endDay} {$endMonth} {$end->year}";
@@ -426,13 +391,15 @@ class Period extends Model
         ];
     }
 
-    public function holidayNotesByDate(): array
+    public function holidayNotesByDate(string $defaultLabel = 'Libur'): array
     {
+        $holidays = $this->relationLoaded('holidays') ? $this->holidays : $this->holidays()->get();
+
         $notes = [];
-        foreach ($this->holidays()->get() as $holiday) {
+        foreach ($holidays as $holiday) {
             $cur = $holiday->start_date->copy()->startOfDay();
             $end = $holiday->end_date->copy()->startOfDay();
-            $label = self::normalizeHolidayNote($holiday->note);
+            $label = trim((string) $holiday->note) !== '' ? trim((string) $holiday->note) : $defaultLabel;
 
             while ($cur->lte($end)) {
                 $notes[$cur->toDateString()] = $label;
@@ -442,7 +409,6 @@ class Period extends Model
 
         return $notes;
     }
-
     public function applyHolidayToSessions(CarbonInterface $startDate, CarbonInterface $endDate, ?string $note): int
     {
         $scheduleIds = $this->scheduleIds();

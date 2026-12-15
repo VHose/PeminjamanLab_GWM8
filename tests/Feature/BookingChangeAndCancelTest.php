@@ -68,7 +68,7 @@ class BookingChangeAndCancelTest extends TestCase
             'pic_name' => 'Budi Budiman',
             'pic_phone' => '08123456789',
             'purpose' => 'Kegiatan Ormawa',
-            'status' => BookingStatus::PENDING_PRODI,
+            'status' => BookingStatus::PENDING_KAPRODI,
         ]);
 
         $booking->details()->create([

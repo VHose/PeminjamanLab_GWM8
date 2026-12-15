@@ -23,11 +23,7 @@ class AutoRejectPendingBookings extends Command
             ->with(['details', 'user'])
             ->get()
             ->filter(function (Booking $booking) {
-                $earliestDetail = $booking->details
-                    ->sortBy(function ($d) {
-                        return $d->start_datetime;
-                    })
-                    ->first();
+                $earliestDetail = $booking->earliestDetail();
 
                 if (! $earliestDetail) {
                     return false;
@@ -37,12 +33,12 @@ class AutoRejectPendingBookings extends Command
                     return now()->gte($earliestDetail->start_datetime);
                 }
 
-                return $earliestDetail->booking_date->copy()->startOfDay()->lt(now()->startOfDay()->addDays(2));
+                return $booking->isWithinVisitorH2Window($earliestDetail);
             })
             ->each(function (Booking $booking) use ($reason): void {
                 $booking->update([
                     'status' => BookingStatus::REJECTED,
-                    'notes' => $reason,
+                    'decision_note' => $reason,
                 ]);
 
                 $booking->details()

@@ -19,7 +19,7 @@ class ScheduleSessionController extends Controller
         int $scheduleId,
         int $weekNo
     ): RedirectResponse|JsonResponse {
-        [$session, $siblings] = $this->findAuthorizedSession($request, $scheduleId, $weekNo);
+        [$session, $siblings] = $this->findSessionWithSiblings($scheduleId, $weekNo);
         [$courseName, $classCode, $dateFormatted] = $this->resolveSessionDisplay($session, $siblings);
 
         if ($request->has('is_active')) {
@@ -122,7 +122,7 @@ class ScheduleSessionController extends Controller
         int $scheduleId,
         int $weekNo
     ): RedirectResponse {
-        [$session, $siblings] = $this->findAuthorizedSession($request, $scheduleId, $weekNo);
+        [$session, $siblings] = $this->findSessionWithSiblings($scheduleId, $weekNo);
         [$courseName, $classCode, $dateFormatted] = $this->resolveSessionDisplay($session, $siblings);
 
         if ($request->boolean('clear_override')) {
@@ -217,41 +217,27 @@ class ScheduleSessionController extends Controller
         return back()->with('success', "Override pertemuan ke-{$weekNo} {$courseName} Kelas {$classCode} ({$dateFormatted}) berhasil disimpan.");
     }
 
-    private function findAuthorizedSession(Request $request, int $scheduleId, int $weekNo): array
+    private function findSessionWithSiblings(int $scheduleId, int $weekNo): array
     {
         $session = ScheduleSession::with(['schedule.course', 'schedule.lecturer', 'schedule.room', 'room'])
             ->where('schedule_id', $scheduleId)
             ->where('week_no', $weekNo)
             ->firstOrFail();
 
-        $siblings = $session->combinedSessions();
-
-        abort_unless(
-            $request->user()?->canManageSchedule($session->schedule, $siblings->pluck('schedule')),
-            403,
-            'Anda hanya dapat mengubah jadwal mata kuliah yang Anda ajar sendiri.'
-        );
-
-        return [$session, $siblings];
+        return [$session, $session->combinedSessions()];
     }
 
     private function resolveSessionDisplay(ScheduleSession $session, Collection $siblings): array
     {
         $primarySession = $session;
-        $bestIsGabung = true;
+        $primaryIsGabung = ScheduleSession::isGabungName($session->schedule?->course?->name);
 
         foreach ($siblings as $sib) {
-            $name = '';
-            if ($sib->schedule && $sib->schedule->course && $sib->schedule->course->name) {
-                $name = $sib->schedule->course->name;
-            }
-            $isGabung = stripos($name, 'Gabung') !== false;
+            $sibIsGabung = ScheduleSession::isGabungName($sib->schedule?->course?->name);
 
-            if (! $isGabung && ($bestIsGabung || $sib->schedule_id < $primarySession->schedule_id)) {
+            if (ScheduleSession::prefersCandidate($sibIsGabung, (int) $sib->schedule_id, $primaryIsGabung, (int) $primarySession->schedule_id)) {
                 $primarySession = $sib;
-                $bestIsGabung = false;
-            } elseif ($bestIsGabung && $sib->schedule_id < $primarySession->schedule_id) {
-                $primarySession = $sib;
+                $primaryIsGabung = $sibIsGabung;
             }
         }
 

@@ -76,3 +76,6 @@ Thumbs.db
 Thumbs.db:encryptable
 desktop.ini
 $RECYCLE.BIN/
+
+# Temporary editor/draw.io drafts
+*.dtmp

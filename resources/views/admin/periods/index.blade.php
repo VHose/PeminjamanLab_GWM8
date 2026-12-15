@@ -103,11 +103,6 @@
                 @endforeach
             </tbody>
         </table>
-        @if(method_exists($periods, 'hasPages') && $periods->hasPages())
-            <div class="mt-3">
-                {{ $periods->links() }}
-            </div>
-        @endif
     </div>
 </div>
 

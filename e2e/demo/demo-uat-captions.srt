@@ -1,0 +1,126 @@
+1
+00:00:00,000 --> 00:00:04,100
+Halo Bapak, Ibu, dan rekan-rekan mahasiswa.
+
+2
+00:00:04,100 --> 00:00:07,950
+Selamat datang di demo Sistem Peminjaman Ruangan Lab Komputer GWM Lantai 8.
+
+3
+00:00:08,340 --> 00:00:14,850
+Tanpa perlu login terlebih dahulu, siapa pun bisa langsung mengecek periode aktif,
+kalender kuliah hingga pekan UTS,
+
+4
+00:00:15,050 --> 00:00:19,120
+UAS, dan hari libur lengkap dengan pembeda warna tiap program studi.
+
+5
+00:00:19,580 --> 00:00:24,100
+Seluruh 13 ruang lab beserta kapasitasnya tampil transparan dalam satu grid.
+
+6
+00:00:24,480 --> 00:00:28,550
+Slot kuliah yang terisi maupun slot kosong terlihat jelas secara real-time.
+
+7
+00:00:28,980 --> 00:00:32,050
+Sekarang, mari kita lihat alur pengajuan satu pintu.
+
+8
+00:00:32,360 --> 00:00:37,700
+Setelah login sebagai peminjam, kita cukup klik dan geser langsung
+pada slot kosong yang tersedia,
+
+9
+00:00:37,700 --> 00:00:42,480
+misalnya di Lab PROG1 jam 1 sampai 3 siang, lalu klik Konfirmasi.
+
+10
+00:00:42,850 --> 00:00:45,100
+Ruangan dan jam sudah terisi otomatis.
+
+11
+00:00:45,300 --> 00:00:50,060
+Kita tinggal melengkapi tujuan kegiatan dan mengunggah surat permohonan PDF,
+
+12
+00:00:50,320 --> 00:00:54,300
+lalu memeriksa pratinjau yang langsung memvalidasi ketersediaan slot.
+
+13
+00:00:54,740 --> 00:00:58,850
+Begitu dikirim, statusnya langsung tercatat sebagai Menunggu Kaprodi.
+
+14
+00:00:59,340 --> 00:01:01,820
+Masuk ke persetujuan berjenjang tahap pertama.
+
+15
+00:01:02,170 --> 00:01:05,900
+Kepala Program Studi melihat daftar antrean dan membuka detail pengajuan,
+
+16
+00:01:05,900 --> 00:01:09,480
+lalu meninjau langsung berkas surat permohonan sebelum menyetujuinya.
+
+17
+00:01:09,850 --> 00:01:13,920
+Dengan satu klik simpan, pengajuan otomatis diteruskan ke Kepala Lab.
+
+18
+00:01:14,380 --> 00:01:19,750
+Pada tahap kedua, Kepala Laboratorium menerima antrean tersebut
+lengkap dengan catatan Kaprodi.
+
+19
+00:01:20,060 --> 00:01:24,720
+Kepala Lab dapat menambahkan catatan koordinasi teknis, lalu mengesahkan peminjaman.
+
+20
+00:01:25,030 --> 00:01:31,040
+Hasilnya instan: jadwal yang baru disetujui langsung muncul
+sebagai blok biru muda di tabel utama,
+
+21
+00:01:31,300 --> 00:01:34,380
+sehingga otomatis mencegah terjadinya jadwal bentrok.
+
+22
+00:01:34,790 --> 00:01:40,840
+Di setiap tahap, sistem juga mengirim notifikasi email otomatis
+ke peminjam, Kaprodi, dan Kepala Lab.
+
+23
+00:01:41,110 --> 00:01:45,800
+Isi email memuat status terbaru, detail ruangan, beserta catatan keputusan.
+
+24
+00:01:46,000 --> 00:01:48,940
+Jadi tidak perlu lagi bolak-balik menanyakan status.
+
+25
+00:01:49,280 --> 00:01:55,900
+Peminjam juga bisa memantau seluruh riwayat pada periode aktif,
+lengkap dengan tanggal pengajuan dan catatan keputusan.
+
+26
+00:01:56,450 --> 00:02:01,250
+Jika ada perubahan rencana, tersedia fitur ubah jadwal atau pindah ruangan,
+
+27
+00:02:01,250 --> 00:02:05,650
+yang langsung menuju persetujuan Kepala Lab tanpa mengulang dari awal.
+
+28
+00:02:06,130 --> 00:02:13,100
+Terakhir, seluruh rangkaian aksi — mulai dari pengajuan, persetujuan Kaprodi
+dan Kepala Lab, hingga perubahan jadwal —
+
+29
+00:02:13,100 --> 00:02:18,580
+terekam rapi di Log Audit untuk transparansi dan akuntabilitas penuh.
+
+30
+00:02:18,780 --> 00:02:21,120
+Terima kasih, dan selamat mengisi kuesioner evaluasi!

@@ -8,7 +8,6 @@ use App\Models\Period;
 use App\Models\Room;
 use App\Models\Schedule;
 use App\Models\ScheduleSession;
-use App\Models\Section;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,7 +22,7 @@ class SectionController extends Controller
         $allPeriods = Period::orderByDesc('start_date')->get();
         $activePeriodId = Period::activeId() ?? $allPeriods->first()?->id;
         $rooms = Room::where('is_active', true)->orderBy('id')->get();
-        $sections = Section::with(['course.studyProgram', 'room', 'lecturer', 'period'])
+        $sections = Schedule::with(['course.studyProgram', 'room', 'lecturer', 'period'])
             ->orderBy('day_of_week')
             ->orderBy('start_time')
             ->get();
@@ -36,7 +35,7 @@ class SectionController extends Controller
         return view('sections.create', $this->loadFormOptions());
     }
 
-    public function edit(Section $section): View
+    public function edit(Schedule $section): View
     {
         return view('sections.edit', array_merge(
             ['section' => $section],
@@ -46,7 +45,7 @@ class SectionController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $section = Section::query()->create($this->validateData($request));
+        $section = Schedule::query()->create($this->validateData($request));
         if ($section->period) {
             $section->period->generateScheduleSessions();
         }
@@ -55,7 +54,7 @@ class SectionController extends Controller
         return redirect()->route('sections.index')->with('success', 'Jadwal kelas berhasil ditambahkan.');
     }
 
-    public function update(Request $request, Section $section): RedirectResponse
+    public function update(Request $request, Schedule $section): RedirectResponse
     {
         $section->update($this->validateData($request, $section));
         if ($section->period) {
@@ -66,7 +65,7 @@ class SectionController extends Controller
         return redirect()->route('sections.index')->with('success', 'Jadwal kelas berhasil diperbarui.');
     }
 
-    public function toggle(Request $request, Section $section): RedirectResponse
+    public function toggle(Request $request, Schedule $section): RedirectResponse
     {
         $courseName = $section->displayCourseName();
 
@@ -97,20 +96,9 @@ class SectionController extends Controller
             ->where('note', Schedule::DEACTIVATED_NOTE)
             ->get();
 
-        $holidayByDate = [];
-        if ($section->period) {
-            foreach ($section->period->holidays()->get() as $h) {
-                $cur = $h->start_date->copy();
-                while ($cur->lte($h->end_date)) {
-                    $holidayNote = 'Hari Libur Akademik';
-                    if ($h->note) {
-                        $holidayNote = $h->note;
-                    }
-                    $holidayByDate[$cur->toDateString()] = $holidayNote;
-                    $cur->addDay();
-                }
-            }
-        }
+        $holidayByDate = $section->period
+            ? $section->period->holidayNotesByDate('Hari Libur Akademik')
+            : [];
 
         foreach ($sessionsToRestore as $sess) {
             $dateStr = $sess->session_date->toDateString();
@@ -158,7 +146,7 @@ class SectionController extends Controller
         return back()->with('success', "Jadwal kelas {$courseName} ({$section->class_code}) berhasil diaktifkan kembali.");
     }
 
-    public function destroy(Request $request, Section $section): RedirectResponse
+    public function destroy(Request $request, Schedule $section): RedirectResponse
     {
         if (! $section->isDeactivated()) {
             return back()->with('error', 'Jadwal kelas aktif harus dinonaktifkan terlebih dahulu sebelum dapat dihapus.');
@@ -172,7 +160,7 @@ class SectionController extends Controller
         return back()->with('success', 'Jadwal kelas berhasil dihapus permanen.');
     }
 
-    private function loadFormOptions(?Section $section = null): array
+    private function loadFormOptions(?Schedule $section = null): array
     {
         $courses = Course::where('is_active', true)->with('studyProgram')->orderBy('id')->get();
         $rooms = Room::where('is_active', true)->orderBy('id')->get();
@@ -196,7 +184,7 @@ class SectionController extends Controller
         return compact('courses', 'rooms', 'periods', 'lecturers');
     }
 
-    private function validateData(Request $request, ?Section $section = null): array
+    private function validateData(Request $request, ?Schedule $section = null): array
     {
         $courseRule = Rule::exists('course', 'id')->where(function ($q) use ($section) {
             $q->where('is_active', true);
@@ -209,12 +197,12 @@ class SectionController extends Controller
             'course_id' => ['required', $courseRule],
             'period_id' => 'required|exists:period,id',
             'room_id' => 'required|exists:room,id',
-            'lecturer_nik' => 'required|exists:user,id',
+            'user_id' => 'required|exists:user,id',
             'class_code' => 'required|string|max:3',
             'day_of_week' => 'required|integer|between:1,5',
             'start_time' => 'required|date_format:H:i',
             'end_time' => 'required|date_format:H:i|after:start_time',
-            'schedule_type' => 'required|integer|in:0,1',
+            'type' => 'required|integer|in:0,1',
         ]);
     }
 }

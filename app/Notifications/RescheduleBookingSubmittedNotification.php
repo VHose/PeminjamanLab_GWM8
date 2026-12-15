@@ -26,8 +26,8 @@ class RescheduleBookingSubmittedNotification extends Notification implements Sho
     public function toMail(object $notifiable): MailMessage
     {
         $reasonText = '-';
-        if ($this->booking->notes !== null && $this->booking->notes !== '') {
-            $reasonText = $this->booking->notes;
+        if ($this->booking->decision_note !== null && $this->booking->decision_note !== '') {
+            $reasonText = $this->booking->decision_note;
         }
 
         $message = (new MailMessage)

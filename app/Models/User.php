@@ -102,11 +102,6 @@ class User extends Authenticatable
         return parent::refresh();
     }
 
-    public function activePeriodId(): ?int
-    {
-        return Period::activeId();
-    }
-
     public function activeRoles(?CarbonInterface $onDate = null): BelongsToMany
     {
         $dateStr = ($onDate ?? Carbon::now())->toDateString();
@@ -116,13 +111,7 @@ class User extends Authenticatable
             ->where(function ($outer) use ($dateStr): void {
                 $outer->where('role.name', 'Admin')
                     ->orWhere(function ($dated) use ($dateStr): void {
-                        $dated->where(function ($s) use ($dateStr): void {
-                            $s->whereNull('user_role.start_date')
-                                ->orWhereDate('user_role.start_date', '<=', $dateStr);
-                        })->where(function ($e) use ($dateStr): void {
-                            $e->whereNull('user_role.end_date')
-                                ->orWhereDate('user_role.end_date', '>=', $dateStr);
-                        });
+                        UserRole::applyActiveDateRange($dated, $dateStr, 'user_role.');
                     });
             });
     }
@@ -147,11 +136,6 @@ class User extends Authenticatable
         }
 
         return $this->cachedRoleNamesByDate[$dateStr];
-    }
-
-    public function getRoleNamesForPeriod(?int $periodId = null): array
-    {
-        return $this->getActiveRoleNames();
     }
 
     public function hasActiveRole(string ...$roleNames): bool
@@ -187,27 +171,6 @@ class User extends Authenticatable
         return false;
     }
 
-    public function teachesSchedule(?Schedule $schedule): bool
-    {
-        if (! $schedule) {
-            return false;
-        }
-
-        if ((string) $schedule->user_id === (string) $this->id) {
-            return true;
-        }
-
-        $lecturerName = trim((string) ($schedule->lecturer?->name ?? ''));
-        $myName = trim((string) $this->name);
-
-        return $lecturerName !== '' && $myName !== '' && mb_strtolower($lecturerName) === mb_strtolower($myName);
-    }
-
-    public function canManageSchedule(?Schedule $schedule = null, ?iterable $siblingSchedules = null): bool
-    {
-        return $this->hasRole('Admin', 'Kepala_Lab', 'Staf_Lab');
-    }
-
     public function sendPasswordResetNotification($token): void
     {
         $this->notify(new \App\Notifications\QueuedResetPasswordNotification($token));
@@ -225,11 +188,6 @@ class User extends Authenticatable
                 })->activeOn($targetDate);
             })
             ->get();
-    }
-
-    public static function activePeriodRoleHolders(string $roleName)
-    {
-        return static::activeRoleHolders($roleName);
     }
 
     public static function scheduleQueueWorker(): void

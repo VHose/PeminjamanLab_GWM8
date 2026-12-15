@@ -61,38 +61,23 @@ class UserRoleController extends Controller
             $endDate = null;
         }
 
-        $user = User::find($validated['user_id']);
-        if (! $user) {
-            $rawPassword = $this->defaultPasswordForRole($role, $validated['user_id']);
-            $prodiIds = StudyProgram::pluck('id')->all();
-            $prodiId = $this->resolveStudyProgramId(
-                $validated['user_id'],
-                (string) ($validated['study_program_id'] ?? ''),
-                $prodiIds
-            );
-
-            $user = User::create([
-                'id' => $validated['user_id'],
-                'name' => $validated['name'] ?? $validated['user_id'],
-                'email' => $validated['email'] ?? (strtolower($validated['user_id']) . '@maranatha.ac.id'),
-                'study_program_id' => $prodiId,
-                'password' => Hash::make($rawPassword),
-                'is_active' => true,
-                'status' => 'active',
-            ]);
-        }
-
-        $userRole = UserRole::updateOrCreate(
-            [
-                'user_id' => $user->id,
-                'role_id' => $role->id,
-            ],
-            [
-                'start_date' => $startDate,
-                'end_date' => $endDate,
-            ]
+        $prodiIds = StudyProgram::pluck('id')->all();
+        $prodiId = $this->resolveStudyProgramId(
+            $validated['user_id'],
+            (string) ($validated['study_program_id'] ?? ''),
+            $prodiIds
         );
-        User::flushRoleCache();
+
+        [$user, $userRole] = $this->upsertUserAndAssignRole(
+            $validated['user_id'],
+            $validated['name'] ?? $validated['user_id'],
+            $validated['email'] ?? (strtolower($validated['user_id']) . '@maranatha.ac.id'),
+            $prodiId,
+            $role,
+            $startDate,
+            $endDate,
+            false
+        );
 
         $rangeText = $startDate && $endDate
             ? ' (' . DateFormatter::shortDate($startDate) . ' s/d ' . DateFormatter::shortDate($endDate) . ')'
@@ -132,7 +117,6 @@ class UserRoleController extends Controller
             'start_date' => $validated['start_date'],
             'end_date' => $validated['end_date'],
         ]);
-        User::flushRoleCache();
 
         $roleLabel = str_replace('_', ' ', (string) ($userRole->role?->name ?? 'Jabatan'));
         $userName = $userRole->user?->name ?? $userRole->user_id;
@@ -259,39 +243,6 @@ class UserRoleController extends Controller
         return back()->with('success', "Peran untuk {$user->name} berhasil diperbarui.");
     }
 
-    public function destroy(Request $request, UserRole $userRole): RedirectResponse
-    {
-        $userRole->loadMissing(['role', 'user']);
-
-        if ($userRole->role?->name === 'Admin') {
-            if (! $request->user()->hasRole('Admin')) {
-                abort(403, 'Hanya Admin yang dapat mencabut peran Admin.');
-            }
-            if ((string) $userRole->user_id === (string) $request->user()->id) {
-                return back()->with('error', 'Anda tidak dapat mencabut peran Admin milik Anda sendiri.');
-            }
-        }
-
-        $roleName = str_replace('_', ' ', (string) ($userRole->role?->name ?? '-'));
-        $targetUserId = $userRole->user_id;
-        $targetUserName = $userRole->user?->name ?? $targetUserId;
-        $recordId = $userRole->getRouteKey();
-
-        $userRole->delete();
-        User::flushRoleCache();
-
-        ActivityLog::record(
-            $request->user()->id,
-            'remove_role',
-            'user_role',
-            $recordId,
-            "Menghapus jabatan {$roleName} dari pengguna {$targetUserName} ({$targetUserId}).",
-            $request->ip()
-        );
-
-        return back()->with('success', "Jabatan {$roleName} untuk {$targetUserName} berhasil dihapus.");
-    }
-
     public function upload(UploadStaffRequest $request): RedirectResponse
     {
         $startDate = $request->input('start_date');
@@ -328,12 +279,12 @@ class UserRoleController extends Controller
                     continue;
                 }
 
-                $nik = $this->pickColumn($normalizedCols, $headerMap, ['nik', 'nrp', 'nik / nrp', 'id', 'user_id'], 0);
-                $name = $this->pickColumn($normalizedCols, $headerMap, ['nama', 'nama lengkap', 'name'], 1);
+                $nik = $this->pickColumn($normalizedCols, $headerMap, ['nik', 'nrp', 'nik / nrp', 'id', 'user_id'], 0, true);
+                $name = $this->pickColumn($normalizedCols, $headerMap, ['nama', 'nama lengkap', 'name'], 1, true);
 
-                $email = $this->pickColumnIfPresent($normalizedCols, $headerMap, ['email', 'alamat email'], $ignoreOrgColumns ? null : 2);
-                $roleRaw = $this->pickColumnIfPresent($normalizedCols, $headerMap, ['peran', 'role'], $ignoreOrgColumns ? null : 3);
-                $prodiId = $this->pickColumnIfPresent($normalizedCols, $headerMap, ['kode prodi', 'kodeprodi', 'kode_prodi', 'prodi', 'study_program_id'], $ignoreOrgColumns ? null : 4);
+                $email = $this->pickColumn($normalizedCols, $headerMap, ['email', 'alamat email'], $ignoreOrgColumns ? null : 2);
+                $roleRaw = $this->pickColumn($normalizedCols, $headerMap, ['peran', 'role'], $ignoreOrgColumns ? null : 3);
+                $prodiId = $this->pickColumn($normalizedCols, $headerMap, ['kode prodi', 'kodeprodi', 'kode_prodi', 'prodi', 'study_program_id'], $ignoreOrgColumns ? null : 4);
 
                 if ($nik === '' || $name === '') {
                     continue;
@@ -380,8 +331,6 @@ class UserRoleController extends Controller
 
             return $count;
         });
-
-        User::flushRoleCache();
 
         ActivityLog::record(
             $request->user()->id,
@@ -544,21 +493,13 @@ class UserRoleController extends Controller
         return $map;
     }
 
-    private function pickColumn(array $cols, ?array $headerMap, array $aliases, int $fallbackIndex): string
-    {
-        if ($headerMap !== null) {
-            foreach ($aliases as $alias) {
-                if (isset($headerMap[$alias]) && isset($cols[$headerMap[$alias]])) {
-                    return trim($cols[$headerMap[$alias]]);
-                }
-            }
-        }
-
-        return trim($cols[$fallbackIndex] ?? '');
-    }
-
-    private function pickColumnIfPresent(array $cols, ?array $headerMap, array $aliases, ?int $fallbackIndex): string
-    {
+    private function pickColumn(
+        array $cols,
+        ?array $headerMap,
+        array $aliases,
+        ?int $fallbackIndex,
+        bool $allowFallbackWhenHeaderPresent = false
+    ): string {
         if ($headerMap !== null) {
             foreach ($aliases as $alias) {
                 if (isset($headerMap[$alias]) && isset($cols[$headerMap[$alias]])) {
@@ -566,7 +507,9 @@ class UserRoleController extends Controller
                 }
             }
 
-            return '';
+            if (! $allowFallbackWhenHeaderPresent) {
+                return '';
+            }
         }
 
         if ($fallbackIndex === null) {
@@ -603,9 +546,10 @@ class UserRoleController extends Controller
         string $email,
         string $prodiId,
         Role $role,
-        string $startDate,
-        string $endDate
-    ): void {
+        ?string $startDate,
+        ?string $endDate,
+        bool $updateExistingUser = true
+    ): array {
         $user = User::find($nik);
 
         if (! $user) {
@@ -620,7 +564,7 @@ class UserRoleController extends Controller
                 'is_active' => true,
                 'status' => 'active',
             ]);
-        } else {
+        } elseif ($updateExistingUser) {
             $resolvedProdiId = $prodiId !== '' ? $prodiId : $user->study_program_id;
 
             $user->update([
@@ -631,7 +575,7 @@ class UserRoleController extends Controller
         }
 
         $requiresDates = UserRole::requiresTenureDates($role->name);
-        UserRole::updateOrCreate(
+        $userRole = UserRole::updateOrCreate(
             [
                 'user_id' => $user->id,
                 'role_id' => $role->id,
@@ -641,6 +585,8 @@ class UserRoleController extends Controller
                 'end_date' => $requiresDates ? $endDate : null,
             ]
         );
+
+        return [$user, $userRole];
     }
 
     private function defaultPasswordForRole(?Role $role, string $userId): string

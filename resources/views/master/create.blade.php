@@ -27,19 +27,3 @@
     </div>
 </div>
 @endsection
-
-@if($type === 'study-programs')
-@push('scripts')
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const picker = document.querySelector('input[name="color_hex"]');
-    const text = document.getElementById('colorHexText');
-    if (picker && text) {
-        picker.addEventListener('input', function() {
-            text.value = this.value.toUpperCase();
-        });
-    }
-});
-</script>
-@endpush
-@endif

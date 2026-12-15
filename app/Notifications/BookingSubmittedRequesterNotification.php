@@ -26,9 +26,9 @@ class BookingSubmittedRequesterNotification extends Notification implements Shou
 
     public function toMail(object $notifiable): MailMessage
     {
-        if ($this->booking->status === BookingStatus::PENDING_PRODI) {
+        if ($this->booking->status === BookingStatus::PENDING_KAPRODI) {
             $statusText = 'Menunggu Persetujuan Kaprodi (Tahap 1)';
-        } elseif ($this->booking->status === BookingStatus::PENDING_LAB) {
+        } elseif ($this->booking->status === BookingStatus::PENDING_KALAB) {
             $statusText = 'Menunggu Persetujuan Kepala Lab (Tahap 2)';
         } elseif ($this->booking->status !== null) {
             $statusText = $this->booking->status->label();
@@ -49,10 +49,10 @@ class BookingSubmittedRequesterNotification extends Notification implements Shou
             ->greeting("Halo {$this->booking->requester_name},")
             ->line($intro)
             ->line('Berikut rincian peminjaman Anda:')
-            ->line("• ID Pengajuan: #{$this->booking->id}")
-            ->line("• Tujuan Kegiatan: {$this->booking->purpose}")
-            ->line("• Status Saat Ini: {$statusText}")
-            ->line('• Rincian Ruangan & Waktu:');
+            ->line("??ID Pengajuan: #{$this->booking->id}")
+            ->line("??Tujuan Kegiatan: {$this->booking->purpose}")
+            ->line("??Status Saat Ini: {$statusText}")
+            ->line('??Rincian Ruangan & Waktu:');
 
         foreach ($this->booking->details as $detail) {
             $roomName = $this->resolveRoomDisplayName($detail);

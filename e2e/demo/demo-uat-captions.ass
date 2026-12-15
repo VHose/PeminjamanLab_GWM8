@@ -1,0 +1,44 @@
+[Script Info]
+Title: Demo UAT Peminjaman Ruangan Lab GWM Lantai 8
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: CaptionSmall,Segoe UI,20,&H00FFFFFF,&H0000FFFF,&H330F172A,&H330F172A,0,0,0,0,100,100,0.2,0,3,7,0,2,64,64,36,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.10,CaptionSmall,,0,0,0,,Halo Bapak, Ibu, dan rekan-rekan mahasiswa.
+Dialogue: 0,0:00:04.10,0:00:07.95,CaptionSmall,,0,0,0,,Selamat datang di demo Sistem Peminjaman Ruangan Lab Komputer GWM Lantai 8.
+Dialogue: 0,0:00:08.34,0:00:14.85,CaptionSmall,,0,0,0,,Tanpa perlu login terlebih dahulu, siapa pun bisa langsung mengecek periode aktif,\Nkalender kuliah hingga pekan UTS,
+Dialogue: 0,0:00:15.05,0:00:19.12,CaptionSmall,,0,0,0,,UAS, dan hari libur lengkap dengan pembeda warna tiap program studi.
+Dialogue: 0,0:00:19.58,0:00:24.10,CaptionSmall,,0,0,0,,Seluruh 13 ruang lab beserta kapasitasnya tampil transparan dalam satu grid.
+Dialogue: 0,0:00:24.48,0:00:28.55,CaptionSmall,,0,0,0,,Slot kuliah yang terisi maupun slot kosong terlihat jelas secara real-time.
+Dialogue: 0,0:00:28.98,0:00:32.05,CaptionSmall,,0,0,0,,Sekarang, mari kita lihat alur pengajuan satu pintu.
+Dialogue: 0,0:00:32.36,0:00:37.70,CaptionSmall,,0,0,0,,Setelah login sebagai peminjam, kita cukup klik dan geser langsung\Npada slot kosong yang tersedia,
+Dialogue: 0,0:00:37.70,0:00:42.48,CaptionSmall,,0,0,0,,misalnya di Lab PROG1 jam 1 sampai 3 siang, lalu klik Konfirmasi.
+Dialogue: 0,0:00:42.85,0:00:45.10,CaptionSmall,,0,0,0,,Ruangan dan jam sudah terisi otomatis.
+Dialogue: 0,0:00:45.30,0:00:50.06,CaptionSmall,,0,0,0,,Kita tinggal melengkapi tujuan kegiatan dan mengunggah surat permohonan PDF,
+Dialogue: 0,0:00:50.32,0:00:54.30,CaptionSmall,,0,0,0,,lalu memeriksa pratinjau yang langsung memvalidasi ketersediaan slot.
+Dialogue: 0,0:00:54.74,0:00:58.85,CaptionSmall,,0,0,0,,Begitu dikirim, statusnya langsung tercatat sebagai Menunggu Kaprodi.
+Dialogue: 0,0:00:59.34,0:01:01.82,CaptionSmall,,0,0,0,,Masuk ke persetujuan berjenjang tahap pertama.
+Dialogue: 0,0:01:02.17,0:01:05.90,CaptionSmall,,0,0,0,,Kepala Program Studi melihat daftar antrean dan membuka detail pengajuan,
+Dialogue: 0,0:01:05.90,0:01:09.48,CaptionSmall,,0,0,0,,lalu meninjau langsung berkas surat permohonan sebelum menyetujuinya.
+Dialogue: 0,0:01:09.85,0:01:13.92,CaptionSmall,,0,0,0,,Dengan satu klik simpan, pengajuan otomatis diteruskan ke Kepala Lab.
+Dialogue: 0,0:01:14.38,0:01:19.75,CaptionSmall,,0,0,0,,Pada tahap kedua, Kepala Laboratorium menerima antrean tersebut\Nlengkap dengan catatan Kaprodi.
+Dialogue: 0,0:01:20.06,0:01:24.72,CaptionSmall,,0,0,0,,Kepala Lab dapat menambahkan catatan koordinasi teknis, lalu mengesahkan peminjaman.
+Dialogue: 0,0:01:25.03,0:01:31.04,CaptionSmall,,0,0,0,,Hasilnya instan: jadwal yang baru disetujui langsung muncul\Nsebagai blok biru muda di tabel utama,
+Dialogue: 0,0:01:31.30,0:01:34.38,CaptionSmall,,0,0,0,,sehingga otomatis mencegah terjadinya jadwal bentrok.
+Dialogue: 0,0:01:34.79,0:01:40.84,CaptionSmall,,0,0,0,,Di setiap tahap, sistem juga mengirim notifikasi email otomatis\Nke peminjam, Kaprodi, dan Kepala Lab.
+Dialogue: 0,0:01:41.11,0:01:45.80,CaptionSmall,,0,0,0,,Isi email memuat status terbaru, detail ruangan, beserta catatan keputusan.
+Dialogue: 0,0:01:46.00,0:01:48.94,CaptionSmall,,0,0,0,,Jadi tidak perlu lagi bolak-balik menanyakan status.
+Dialogue: 0,0:01:49.28,0:01:55.90,CaptionSmall,,0,0,0,,Peminjam juga bisa memantau seluruh riwayat pada periode aktif,\Nlengkap dengan tanggal pengajuan dan catatan keputusan.
+Dialogue: 0,0:01:56.45,0:02:01.25,CaptionSmall,,0,0,0,,Jika ada perubahan rencana, tersedia fitur ubah jadwal atau pindah ruangan,
+Dialogue: 0,0:02:01.25,0:02:05.65,CaptionSmall,,0,0,0,,yang langsung menuju persetujuan Kepala Lab tanpa mengulang dari awal.
+Dialogue: 0,0:02:06.13,0:02:13.10,CaptionSmall,,0,0,0,,Terakhir, seluruh rangkaian aksi — mulai dari pengajuan, persetujuan Kaprodi\Ndan Kepala Lab, hingga perubahan jadwal —
+Dialogue: 0,0:02:13.10,0:02:18.58,CaptionSmall,,0,0,0,,terekam rapi di Log Audit untuk transparansi dan akuntabilitas penuh.
+Dialogue: 0,0:02:18.78,0:02:21.12,CaptionSmall,,0,0,0,,Terima kasih, dan selamat mengisi kuesioner evaluasi!

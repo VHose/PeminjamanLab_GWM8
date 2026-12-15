@@ -5,22 +5,9 @@
     <div class="col-md-6">
         <div class="card shadow-sm border-0">
             <div class="card-header bg-white py-3">
-                <h1 class="h5 fw-bold mb-0">
-                    @if($isForced)
-                        Wajib Ganti Kata Sandi Awal
-                    @else
-                        Ganti Kata Sandi
-                    @endif
-                </h1>
+                <h1 class="h5 fw-bold mb-0">Ganti Kata Sandi</h1>
             </div>
             <div class="card-body p-4">
-                @if($isForced)
-                    <div class="alert alert-warning mb-4">
-                        <div class="fw-bold mb-1"><i class="bi bi-shield-exclamation"></i> Penggantian Kata Sandi Diperlukan</div>
-                        Akun Anda baru dibuat atau menggunakan kata sandi awal sistem. Untuk alasan keamanan, silakan tentukan kata sandi baru Anda sebelum menggunakan fitur aplikasi.
-                    </div>
-                @endif
-
                 <form method="post" action="{{ route('password.change.update') }}">
                     @csrf
                     <div class="mb-3">
@@ -40,11 +27,7 @@
                     </div>
 
                     <div class="d-flex justify-content-between align-items-center">
-                        @if(!$isForced)
-                            <a href="{{ route('home') }}" class="btn btn-outline-secondary">Batal</a>
-                        @else
-                            <span></span>
-                        @endif
+                        <a href="{{ route('home') }}" class="btn btn-outline-secondary">Batal</a>
                         <button type="submit" class="btn btn-primary px-4">Simpan Kata Sandi</button>
                     </div>
                 </form>

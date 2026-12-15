@@ -35,9 +35,9 @@ class MasterController extends Controller
         ],
     ];
 
-    public function index(string $type = 'rooms', Request $request): View
+    public function index(Request $request, string $type): View
     {
-        $config = $this->config($type);
+        $this->config($type);
         $activeTab = $type;
         $search = $request->input('search');
         $prodiFilter = $request->input('study_program_id');
@@ -75,16 +75,13 @@ class MasterController extends Controller
         $activeStudyPrograms = StudyProgram::where('is_active', true)->orderBy('id')->get();
 
         return view('master.index', compact(
-            'type',
             'activeTab',
-            'config',
             'configs',
             'rooms',
             'courses',
             'studyPrograms',
             'activeStudyPrograms',
-            'prodiFilter',
-            'search'
+            'prodiFilter'
         ));
     }
 

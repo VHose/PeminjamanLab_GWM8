@@ -119,45 +119,8 @@ class BookingAttachment extends Model
         return $bytes . ' B';
     }
 
-    public function getIsImageAttribute(): bool
-    {
-        $mimeType = $this->mime_type;
-        if ($mimeType === null) {
-            $mimeType = '';
-        }
-
-        return str_starts_with($mimeType, 'image/');
-    }
-
     public function getIsPdfAttribute(): bool
     {
         return $this->mime_type === 'application/pdf';
-    }
-
-    public function getIconClassAttribute(): string
-    {
-        if ($this->is_image) {
-            return 'bi-file-earmark-image text-success';
-        }
-        if ($this->is_pdf) {
-            return 'bi-file-earmark-pdf text-danger';
-        }
-
-        $originalName = $this->original_name;
-        if ($originalName === null) {
-            $originalName = '';
-        }
-        $name = strtolower($originalName);
-
-        $mimeType = $this->mime_type;
-        if ($mimeType === null) {
-            $mimeType = '';
-        }
-
-        if (str_contains($mimeType, 'word') || str_ends_with($name, '.doc') || str_ends_with($name, '.docx')) {
-            return 'bi-file-earmark-word text-primary';
-        }
-
-        return 'bi-file-earmark-text text-secondary';
     }
 }

@@ -11,7 +11,7 @@ use App\Models\Course;
 use App\Models\Period;
 use App\Models\Role;
 use App\Models\Room;
-use App\Models\Section;
+use App\Models\Schedule;
 use App\Models\StudyProgram;
 use App\Models\User;
 use App\Models\UserRole;
@@ -181,30 +181,43 @@ class BookingFlowTest extends TestCase
      * Test 2: Kaprodi tolak (alasan wajib) & Kaprodi setuju lalu Kalab setuju sebagian ruangan
      * (booking jadi status 2, ruangan ditolak tidak memblok kalender).
      */
+    private function nextWorkingDate(int $minDaysAhead = 5): Carbon
+    {
+        $date = now()->addDays($minDaysAhead)->startOfDay();
+        if ($date->isSunday()) {
+            $date->addDay();
+        }
+
+        return $date;
+    }
+
+    /**
+     * Test 2: Kaprodi wajib mengisi alasan saat menolak; Kalab dapat menyetujui parsial via checklist.
+     */
     public function test_kaprodi_reject_requires_notes_and_kalab_partial_approval(): void
     {
         Notification::fake();
+
+        $bookingDate = $this->nextWorkingDate(5);
 
         // 1. Submit booking baru 2 slot
         $booking = Booking::create([
             'user_id' => $this->visitor->id,
             'pic_name' => 'Valentino Hose',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Valentino Hose',
             'purpose' => 'Seminar AI',
             'status' => BookingStatus::PENDING_KAPRODI,
-            'submitted_at' => now(),
         ]);
         $d1 = $booking->details()->create([
             'room_id' => $this->adv1->id,
-            'start_datetime' => now()->addDays(5)->setTime(9, 0),
-            'end_datetime' => now()->addDays(5)->setTime(11, 0),
+            'start_datetime' => $bookingDate->copy()->setTime(9, 0),
+            'end_datetime' => $bookingDate->copy()->setTime(11, 0),
             'status' => BookingDetailStatus::PENDING,
         ]);
         $d2 = $booking->details()->create([
             'room_id' => $this->adv2->id,
-            'start_datetime' => now()->addDays(5)->setTime(13, 0),
-            'end_datetime' => now()->addDays(5)->setTime(15, 0),
+            'start_datetime' => $bookingDate->copy()->setTime(13, 0),
+            'end_datetime' => $bookingDate->copy()->setTime(15, 0),
             'status' => BookingDetailStatus::PENDING,
         ]);
 
@@ -216,9 +229,10 @@ class BookingFlowTest extends TestCase
         ]);
         $respRejectFail->assertSessionHasErrors('notes');
 
-        // Kaprodi setuju -> booking jadi status 1 (PENDING_KALAB)
+        // Kaprodi setuju kedua ruangan -> booking jadi status PENDING_KALAB
         $respApprove = $this->post(route('approvals.decideKaprodi', $booking), [
             'status' => 'approved',
+            'approved_details' => [$d1->getRouteKey(), $d2->getRouteKey()],
         ]);
         $respApprove->assertSessionHas('success');
         $this->assertEquals(BookingStatus::PENDING_KALAB, $booking->fresh()->status);
@@ -227,14 +241,11 @@ class BookingFlowTest extends TestCase
         Notification::assertSentTo($this->kalab, BookingApprovedByKaprodiNotification::class);
         Notification::assertNotSentTo($this->visitor, BookingFinalResultNotification::class);
 
-        // Kalab memutuskan per ruangan: setuju d1, tolak d2 (dengan alasan)
+        // Kalab memutuskan via checklist: setuju d1, tolak d2 (dengan alasan)
         $this->actingAs($this->kalab);
-        $this->post(route('approvals.decideKalabDetail', $d1), [
+        $this->post(route('approvals.decideKalab', $booking), [
             'status' => 'approved',
-        ])->assertSessionHas('success');
-
-        $this->post(route('approvals.decideKalabDetail', $d2), [
-            'status' => 'rejected',
+            'approved_details' => [$d1->getRouteKey()],
             'notes' => 'Ruangan ADV2 sedang pemeliharaan AC.',
         ])->assertSessionHas('success');
 
@@ -256,19 +267,19 @@ class BookingFlowTest extends TestCase
      */
     public function test_kalab_cannot_approve_conflicting_slot(): void
     {
+        $bookingDate = $this->nextWorkingDate(5);
+
         $existingApproved = Booking::create([
             'user_id' => $this->staff->id,
             'pic_name' => 'Existing Dosen',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Existing Dosen',
             'purpose' => 'Existing Event',
             'status' => BookingStatus::APPROVED,
-            'submitted_at' => now(),
         ]);
         $existingApproved->details()->create([
             'room_id' => $this->adv1->id,
-            'start_datetime' => now()->addDays(5)->setTime(10, 0),
-            'end_datetime' => now()->addDays(5)->setTime(12, 0),
+            'start_datetime' => $bookingDate->copy()->setTime(10, 0),
+            'end_datetime' => $bookingDate->copy()->setTime(12, 0),
             'status' => BookingDetailStatus::APPROVED,
         ]);
 
@@ -276,21 +287,20 @@ class BookingFlowTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Valentino Hose',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Valentino Hose',
             'purpose' => 'Bentrok Event',
             'status' => BookingStatus::PENDING_KALAB,
-            'submitted_at' => now(),
         ]);
         $detailBentrok = $newBooking->details()->create([
             'room_id' => $this->adv1->id,
-            'start_datetime' => now()->addDays(5)->setTime(11, 0),
-            'end_datetime' => now()->addDays(5)->setTime(13, 0),
+            'start_datetime' => $bookingDate->copy()->setTime(11, 0),
+            'end_datetime' => $bookingDate->copy()->setTime(13, 0),
             'status' => BookingDetailStatus::PENDING,
         ]);
 
         $this->actingAs($this->kalab);
-        $response = $this->post(route('approvals.decideKalabDetail', $detailBentrok), [
+        $response = $this->post(route('approvals.decideKalab', $newBooking), [
             'status' => 'approved',
+            'approved_details' => [$detailBentrok->getRouteKey()],
         ]);
         $response->assertSessionHasErrors('status');
         $this->assertEquals(BookingDetailStatus::PENDING, $detailBentrok->fresh()->status);
@@ -351,10 +361,8 @@ class BookingFlowTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Valentino Hose',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Valentino Hose',
             'purpose' => 'Kegiatan Jauh',
             'status' => BookingStatus::APPROVED,
-            'submitted_at' => now(),
         ]);
         $dFar = $bookingFar->details()->create([
             'room_id' => $this->adv1->id,
@@ -373,10 +381,8 @@ class BookingFlowTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Valentino Hose',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Valentino Hose',
             'purpose' => 'Kegiatan Mepet',
             'status' => BookingStatus::APPROVED,
-            'submitted_at' => now(),
         ]);
         $bookingNear->details()->create([
             'room_id' => $this->adv1->id,
@@ -401,10 +407,8 @@ class BookingFlowTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Valentino Hose',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Valentino Hose',
             'purpose' => 'Kegiatan Terlantar',
             'status' => BookingStatus::PENDING_KAPRODI,
-            'submitted_at' => now()->subDays(2),
         ]);
         $detail = $booking->details()->create([
             'room_id' => $this->adv1->id,
@@ -430,10 +434,8 @@ class BookingFlowTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Antrian 1',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Antrian 1',
             'purpose' => 'P1',
             'status' => BookingStatus::PENDING_KAPRODI,
-            'submitted_at' => now()->subHours(2),
         ]);
         $d1 = $b1->details()->create([
             'room_id' => $this->adv1->id,
@@ -447,10 +449,8 @@ class BookingFlowTest extends TestCase
             'user_id' => $this->visitor->id,
             'pic_name' => 'Antrian 2',
             'pic_phone' => '08123456789',
-            'requester_name' => 'Antrian 2',
             'purpose' => 'P2',
             'status' => BookingStatus::PENDING_KAPRODI,
-            'submitted_at' => now()->subHour(),
         ]);
         $d2 = $b2->details()->create([
             'room_id' => $this->adv1->id,
@@ -494,16 +494,16 @@ class BookingFlowTest extends TestCase
             'is_active' => true,
         ]);
 
-        Section::create([
+        Schedule::create([
             'period_id' => $this->period->id,
             'course_id' => $course->id,
             'room_id' => $this->adv1->id,
-            'lecturer_nik' => $dosenUser->id,
+            'user_id' => $dosenUser->id,
             'class_code' => 'A',
             'day_of_week' => 1,
             'start_time' => '08:00',
             'end_time' => '10:00',
-            'schedule_type' => ScheduleType::THEORY->value,
+            'type' => ScheduleType::THEORY->value,
         ]);
 
         // Visitor buka halaman utama / kalender

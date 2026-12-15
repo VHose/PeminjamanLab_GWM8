@@ -2,10 +2,10 @@
     $isEdit = isset($section) && $section !== null;
     $curPeriodId = null;
     $curCourseId = null;
-    $curLecturerNik = null;
+    $curUserId = null;
     $curRoomId = null;
     $curClassCode = 'A';
-    $curScheduleType = '0';
+    $curType = 0;
     $curDayOfWeek = null;
     $curStart = null;
     $curEnd = null;
@@ -13,10 +13,10 @@
     if ($isEdit) {
         $curPeriodId = $section->period_id;
         $curCourseId = $section->course_id;
-        $curLecturerNik = $section->lecturer_nik;
+        $curUserId = $section->user_id;
         $curRoomId = $section->room_id;
         $curClassCode = $section->class_code;
-        $curScheduleType = $section->schedule_type;
+        $curType = $section->type instanceof \App\Enums\ScheduleType ? $section->type->value : (int) $section->type;
         $curDayOfWeek = $section->day_of_week;
         $curStart = substr($section->start_time, 0, 5);
         $curEnd = substr($section->end_time, 0, 5);
@@ -52,10 +52,10 @@
 <div class="row g-3 mb-3">
     <div class="col-md-12">
         <label class="form-label fw-semibold">Dosen Pengampu <span class="text-danger">*</span></label>
-        <select class="form-select" name="lecturer_nik" id="lecturerSelect" required>
+        <select class="form-select" name="user_id" id="lecturerSelect" required>
             <option value="">-- Pilih Dosen Pengampu --</option>
             @foreach($lecturers as $lecturer)
-                <option value="{{ $lecturer->id }}" @selected(old('lecturer_nik', $curLecturerNik) == $lecturer->id)>
+                <option value="{{ $lecturer->id }}" @selected(old('user_id', $curUserId) == $lecturer->id)>
                     {{ $lecturer->name }}
                 </option>
             @endforeach
@@ -84,9 +84,9 @@
     </div>
     <div class="col-md-4">
         <label class="form-label fw-semibold">Tipe Jadwal <span class="text-danger">*</span></label>
-        <select class="form-select" name="schedule_type" required>
-            <option value="0" @selected(old('schedule_type', $curScheduleType) == 0)>Teori</option>
-            <option value="1" @selected(old('schedule_type', $curScheduleType) == 1)>Praktikum</option>
+        <select class="form-select" name="type" required>
+            <option value="0" @selected((int) old('type', $curType) === 0)>Teori</option>
+            <option value="1" @selected((int) old('type', $curType) === 1)>Praktikum</option>
         </select>
     </div>
 </div>

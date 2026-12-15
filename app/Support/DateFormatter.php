@@ -47,6 +47,11 @@ class DateFormatter
         7 => 'Minggu',
     ];
 
+    public static function monthName(int $month): string
+    {
+        return self::FULL_MONTHS[$month] ?? '';
+    }
+
     public static function shortDate(CarbonInterface|string|null $date, bool $withYear = true): string
     {
         $dt = self::toCarbon($date);

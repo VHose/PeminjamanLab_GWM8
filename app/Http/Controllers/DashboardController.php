@@ -9,6 +9,7 @@ use App\Models\BookingDetail;
 use App\Models\Period;
 use App\Models\Room;
 use App\Models\Schedule;
+use App\Models\ScheduleSession;
 use App\Models\StudyProgram;
 use App\Models\TemporaryUser;
 use App\Models\User;
@@ -87,15 +88,7 @@ class DashboardController extends Controller
 
         $holidayDatesByPeriod = [];
         foreach ($allPeriods as $p) {
-            $holidayDatesByPeriod[$p->id] = [];
-            foreach ($p->holidays as $h) {
-                $cur = $h->start_date->copy()->startOfDay();
-                $end = $h->end_date->copy()->startOfDay();
-                while ($cur->lte($end)) {
-                    $holidayDatesByPeriod[$p->id][$cur->toDateString()] = true;
-                    $cur->addDay();
-                }
-            }
+            $holidayDatesByPeriod[$p->id] = $p->holidayNotesByDate();
         }
 
         [$schedulesMap, $frontendSessions, $initialDaySessions] = $this->loadScheduleCollections(
@@ -311,7 +304,7 @@ class DashboardController extends Controller
 
             $gk = "{$sc->period_id}|{$sc->day_of_week}|{$sc->room_id}|{$sc->start_time}|{$sc->end_time}";
             $groupKeyByScheduleId[$sId] = $gk;
-            $isGabungByScheduleId[$sId] = stripos($sc->course?->name ?? '', 'Gabung') !== false;
+            $isGabungByScheduleId[$sId] = ScheduleSession::isGabungName($sc->course?->name);
             $groupedSchedules[$gk][] = $sc;
 
             if ($sc->type instanceof ScheduleType) {
@@ -481,13 +474,12 @@ class DashboardController extends Controller
             return (bool) $candidate->is_active;
         }
 
-        $candGabung = $isGabungByScheduleId[(int) $candidate->schedule_id] ?? false;
-        $currGabung = $isGabungByScheduleId[(int) $current->schedule_id] ?? false;
-        if ($candGabung !== $currGabung) {
-            return ! $candGabung;
-        }
-
-        return (int) $candidate->schedule_id < (int) $current->schedule_id;
+        return ScheduleSession::prefersCandidate(
+            $isGabungByScheduleId[(int) $candidate->schedule_id] ?? false,
+            (int) $candidate->schedule_id,
+            $isGabungByScheduleId[(int) $current->schedule_id] ?? false,
+            (int) $current->schedule_id
+        );
     }
 
     private function loadFrontendBookings(bool $isInternal): array

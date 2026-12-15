@@ -89,3 +89,19 @@
     <input class="form-check-input" type="checkbox" name="is_active" value="1" id="activeCheck" @checked(old('is_active', $activeDefault))>
     <label class="form-check-label fw-semibold" for="activeCheck">Status Aktif</label>
 </div>
+
+@if($type === 'study-programs')
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const picker = document.querySelector('input[name="color_hex"]');
+    const text = document.getElementById('colorHexText');
+    if (picker && text) {
+        picker.addEventListener('input', function() {
+            text.value = this.value.toUpperCase();
+        });
+    }
+});
+</script>
+@endpush
+@endif

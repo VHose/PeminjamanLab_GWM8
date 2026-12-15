@@ -44,6 +44,6 @@ class ActivityLogController extends Controller
         $logs = $query->take(500)->get();
         $actionList = ActivityLog::select('action')->distinct()->pluck('action');
 
-        return view('logs.index', compact('logs', 'actionList', 'actionFilter', 'dateFrom', 'dateTo', 'search'));
+        return view('logs.index', compact('logs', 'actionList'));
     }
 }

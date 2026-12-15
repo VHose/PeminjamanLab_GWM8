@@ -51,7 +51,6 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware('visitor.approved')->group(function () {
         Route::get('/bookings/create', [BookingController::class, 'create'])->name('bookings.create');
-        Route::get('/gwm-lantai8/peminjaman', [BookingController::class, 'create'])->name('bookings.create.alias');
         Route::post('/bookings', [BookingController::class, 'store'])->name('bookings.store');
         Route::get('/bookings/{booking}/change', [BookingController::class, 'change'])->name('bookings.change');
         Route::put('/bookings/{booking}', [BookingController::class, 'update'])->name('bookings.update');
@@ -85,7 +84,6 @@ Route::middleware('auth')->group(function () {
         Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
         Route::post('/approvals/booking/{booking}/kaprodi', [ApprovalController::class, 'decideKaprodi'])->name('approvals.decideKaprodi');
         Route::post('/approvals/booking/{booking}/kalab', [ApprovalController::class, 'decideKalab'])->name('approvals.decideKalab');
-        Route::post('/approvals/detail/{detail}/kalab', [ApprovalController::class, 'decideKalabDetail'])->name('approvals.decideKalabDetail');
     });
 
     Route::middleware('role:Kepala_Lab,Admin')->prefix('admin')->group(function () {
@@ -96,7 +94,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/user-roles', [UserRoleController::class, 'store'])->name('admin.user-roles.store');
         Route::put('/user-roles/user/{user}', [UserRoleController::class, 'updateUserRoles'])->name('admin.user-roles.update-user');
         Route::put('/user-roles/{userRole}', [UserRoleController::class, 'update'])->name('admin.user-roles.update');
-        Route::delete('/user-roles/{userRole}', [UserRoleController::class, 'destroy'])->name('admin.user-roles.destroy');
         Route::post('/user-roles/upload', [UserRoleController::class, 'upload'])->name('admin.user-roles.upload');
         Route::get('/user-roles/template/{format?}', [UserRoleController::class, 'downloadTemplate'])->name('admin.user-roles.template');
 
@@ -106,9 +103,6 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware('role:Admin')->prefix('admin')->group(function () {
         Route::get('/periods', [PeriodController::class, 'index'])->name('admin.periods.index');
-        Route::get('/settings', function () {
-            return redirect()->route('admin.periods.index');
-        })->name('admin.settings.index');
         Route::get('/periods/create', [PeriodController::class, 'create'])->name('admin.periods.create');
         Route::post('/periods', [PeriodController::class, 'store'])->name('admin.periods.store');
         Route::get('/periods/{period}/edit', [PeriodController::class, 'edit'])->name('admin.periods.edit');

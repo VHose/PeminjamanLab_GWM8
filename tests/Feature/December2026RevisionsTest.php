@@ -495,7 +495,7 @@ class December2026RevisionsTest extends TestCase
             'pic_name' => $this->dosen->name,
             'pic_phone' => '081234567890',
             'purpose' => 'Pengajuan Paling Baru',
-            'status' => BookingStatus::PENDING_LAB,
+            'status' => BookingStatus::PENDING_KALAB,
         ]);
         $newestSubmitted->forceFill(['created_at' => now()->subHour(), 'updated_at' => now()->subHour()])->save();
         BookingDetail::create([
@@ -513,7 +513,7 @@ class December2026RevisionsTest extends TestCase
             'pic_name' => $this->dosen->name,
             'pic_phone' => '081234567890',
             'purpose' => 'Pengajuan Menengah',
-            'status' => BookingStatus::PENDING_LAB,
+            'status' => BookingStatus::PENDING_KALAB,
         ]);
         $middleSubmitted->forceFill(['created_at' => now()->subDay(), 'updated_at' => now()->subDay()])->save();
         BookingDetail::create([
@@ -733,7 +733,7 @@ class December2026RevisionsTest extends TestCase
         ])->assertRedirect();
 
         $booking->refresh();
-        $this->assertSame(BookingStatus::PENDING_LAB, $booking->status);
+        $this->assertSame(BookingStatus::PENDING_KALAB, $booking->status);
 
         $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $booking), [
             'checklist_mode' => '1',

@@ -522,20 +522,17 @@ class ComprehensiveSeniorQaTest extends TestCase
             'notes' => '',
         ])->assertSessionHasErrors('notes');
 
-        // Kaprodi menyetujui -> Status naik ke PENDING_KALAB
+        // Kaprodi menyetujui semua ruangan via checklist -> Status naik ke PENDING_KALAB
         $this->actingAs($this->kaprodi)->post(route('approvals.decideKaprodi', $booking), [
             'status' => 'approved',
+            'approved_details' => [$detailAdv->getRouteKey(), $detailProg->getRouteKey()],
         ])->assertRedirect();
         $this->assertSame(BookingStatus::PENDING_KALAB, $booking->fresh()->status);
 
-        // Kalab menyetujui ADV1 dan menolak PROG1 (dengan alasan) -> Booking menjadi APPROVED parsial
-        $this->actingAs($this->kalab)->post(route('approvals.decideKalabDetail', $detailAdv), [
+        // Kalab menyetujui ADV1 dan menolak PROG1 (dengan alasan) via checklist -> Booking menjadi APPROVED parsial
+        $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $booking), [
             'status' => 'approved',
-        ])->assertRedirect();
-        $this->assertSame(BookingStatus::PENDING_KALAB, $booking->fresh()->status);
-
-        $this->actingAs($this->kalab)->post(route('approvals.decideKalabDetail', $detailProg), [
-            'status' => 'rejected',
+            'approved_details' => [$detailAdv->getRouteKey()],
             'notes' => 'Dipakai maintenance',
         ])->assertRedirect();
         $this->assertSame(BookingStatus::APPROVED, $booking->fresh()->status);
@@ -559,8 +556,9 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->assertSame('PROG1', $rescheduleDetail->room_id);
         $this->assertSame($newDate, $rescheduleDetail->booking_date->toDateString());
 
-        $this->actingAs($this->kalab)->post(route('approvals.decideKalabDetail', $rescheduleDetail), [
+        $this->actingAs($this->kalab)->post(route('approvals.decideKalab', $booking), [
             'status' => 'approved',
+            'approved_details' => [$rescheduleDetail->getRouteKey()],
         ])->assertRedirect();
 
         $this->assertSame(BookingStatus::APPROVED, $booking->fresh()->status);
@@ -975,9 +973,9 @@ class ComprehensiveSeniorQaTest extends TestCase
             'period_id' => $this->period->id,
             'course_id' => $course->id,
             'room_id' => 'ADV1',
-            'lecturer_nik' => $this->dosen->id,
+            'user_id' => $this->dosen->id,
             'class_code' => 'A',
-            'schedule_type' => 1,
+            'type' => 1,
             'day_of_week' => 6,
             'start_time' => '08:00',
             'end_time' => '10:00',
@@ -988,15 +986,15 @@ class ComprehensiveSeniorQaTest extends TestCase
             'period_id' => $this->period->id,
             'course_id' => $course->id,
             'room_id' => 'ADV1',
-            'lecturer_nik' => $this->dosen->id,
+            'user_id' => $this->dosen->id,
             'class_code' => 'A',
-            'schedule_type' => 1,
+            'type' => 1,
             'day_of_week' => 2,
             'start_time' => '08:00',
             'end_time' => '10:00',
         ])->assertRedirect(route('sections.index'));
 
-        $section = \App\Models\Section::latest('id')->firstOrFail();
+        $section = \App\Models\Schedule::latest('id')->firstOrFail();
 
         $this->actingAs($this->kalab)->get(route('sections.index'))
             ->assertOk()
@@ -1011,9 +1009,9 @@ class ComprehensiveSeniorQaTest extends TestCase
             'period_id' => $this->period->id,
             'course_id' => $course->id,
             'room_id' => 'PROG1',
-            'lecturer_nik' => $this->dosen->id,
+            'user_id' => $this->dosen->id,
             'class_code' => 'B',
-            'schedule_type' => 0,
+            'type' => 0,
             'day_of_week' => 3,
             'start_time' => '10:00',
             'end_time' => '12:00',
@@ -1294,9 +1292,9 @@ class ComprehensiveSeniorQaTest extends TestCase
         $this->actingAs($this->kalab)->post(route('sections.store'), [
             'period_id' => $this->period->id,
             'course_id' => $courseId,
-            'lecturer_nik' => $this->dosen->id,
+            'user_id' => $this->dosen->id,
             'class_code' => 'Z',
-            'schedule_type' => 0,
+            'type' => 0,
             'day_of_week' => 3,
             'room_id' => $roomId,
             'start_time' => '13:00',

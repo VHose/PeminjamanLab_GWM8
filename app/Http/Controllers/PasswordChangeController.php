@@ -5,18 +5,14 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ChangePasswordRequest;
 use App\Models\ActivityLog;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
 
 class PasswordChangeController extends Controller
 {
-    public function edit(Request $request): View
+    public function edit(): View
     {
-        return view('auth.change-password', [
-            'user' => $request->user(),
-            'isForced' => false,
-        ]);
+        return view('auth.change-password');
     }
 
     public function update(ChangePasswordRequest $request): RedirectResponse

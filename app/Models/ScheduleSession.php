@@ -196,8 +196,8 @@ class ScheduleSession extends Model
             $rawEnd = $this->effectiveEndTime();
         }
 
-        $startTimeStr = self::ensureSeconds($rawStart);
-        $endTimeStr = self::ensureSeconds($rawEnd);
+        $startTimeStr = (string) self::padSeconds($rawStart);
+        $endTimeStr = (string) self::padSeconds($rawEnd);
 
         $approvedConflict = BookingDetail::with('booking')
             ->where('room_id', $roomId)
@@ -231,7 +231,7 @@ class ScheduleSession extends Model
             ->get();
 
         foreach ($otherSessions as $other) {
-            $otherStart = $other->effectiveStartTime();
+            $otherStart = (string) self::padSeconds($other->effectiveStartTime());
             $otherRawEnd = $other->effectiveEndTime();
             $otherBlockedEnd = BookingDetail::roundUpToBlock($otherRawEnd) . ':00';
 
@@ -253,6 +253,28 @@ class ScheduleSession extends Model
         return null;
     }
 
+    /**
+     * Aturan pemilihan sesi utama dari kelas gabungan: mata kuliah non-"Gabung" lebih diutamakan,
+     * lalu schedule_id terkecil.
+     */
+    public static function prefersCandidate(
+        bool $candidateIsGabung,
+        int $candidateScheduleId,
+        bool $currentIsGabung,
+        int $currentScheduleId
+    ): bool {
+        if ($candidateIsGabung !== $currentIsGabung) {
+            return ! $candidateIsGabung;
+        }
+
+        return $candidateScheduleId < $currentScheduleId;
+    }
+
+    public static function isGabungName(?string $courseName): bool
+    {
+        return stripos((string) $courseName, 'Gabung') !== false;
+    }
+
     public static function padSeconds(?string $timeStr): ?string
     {
         if (! $timeStr) {
@@ -266,12 +288,4 @@ class ScheduleSession extends Model
         return $timeStr;
     }
 
-    private static function ensureSeconds(string $timeStr): string
-    {
-        if (strlen($timeStr) === 5) {
-            return $timeStr . ':00';
-        }
-
-        return $timeStr;
-    }
 }

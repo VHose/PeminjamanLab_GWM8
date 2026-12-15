@@ -61,7 +61,6 @@ class ScheduleImport implements ToCollection
 
     protected Period $period;
     protected int $importedCount = 0;
-    protected int $skippedCount = 0;
     protected array $skippedInactiveCourses = [];
 
     public function __construct(Period $period)
@@ -102,21 +101,18 @@ class ScheduleImport implements ToCollection
                 $ruangText = $this->readRowValue($row, $headerMap, ['ruang', 'ruangan'], 9);
 
                 if (! $kodeMk || ! $ruangText || ! $hariText || ! $jamAwal || ! $jamAkhir) {
-                    $this->skippedCount++;
                     continue;
                 }
 
                 $cleanKodeMk = trim((string) $kodeMk);
                 $existingCourse = $existingCourses->get($cleanKodeMk);
                 if ($existingCourse && ! $existingCourse->is_active) {
-                    $this->skippedCount++;
                     $this->skippedInactiveCourses[$cleanKodeMk] = true;
                     continue;
                 }
 
                 $cleanRuang = strtolower(trim((string) $ruangText));
                 if (! isset(self::ROOM_MAPPING[$cleanRuang])) {
-                    $this->skippedCount++;
                     continue;
                 }
                 $roomId = self::ROOM_MAPPING[$cleanRuang];
@@ -127,14 +123,12 @@ class ScheduleImport implements ToCollection
                     $dayOfWeek = self::DAY_MAPPING[$cleanHari];
                 }
                 if (! $dayOfWeek) {
-                    $this->skippedCount++;
                     continue;
                 }
 
                 $startTime = $this->normalizeTime($jamAwal);
                 $endTime = $this->normalizeTime($jamAkhir);
                 if (! $startTime || ! $endTime) {
-                    $this->skippedCount++;
                     continue;
                 }
 
@@ -221,10 +215,6 @@ class ScheduleImport implements ToCollection
         return $this->importedCount;
     }
 
-    public function getSkippedCount(): int
-    {
-        return $this->skippedCount;
-    }
 
     public function getSkippedInactiveCourses(): array
     {

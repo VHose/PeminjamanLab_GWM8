@@ -269,6 +269,6 @@ class InitialDataSeeder extends Seeder
             }
         }
 
-        \App\Models\Period::flushActiveCache();
+        \App\Models\User::flushRoleCache();
     }
 }

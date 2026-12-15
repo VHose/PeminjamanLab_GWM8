@@ -103,12 +103,22 @@ class UserRole extends Model
             $outer->whereHas('role', function (Builder $rq): void {
                 $rq->where('name', 'Admin');
             })->orWhere(function (Builder $dated) use ($dateStr): void {
-                $dated->where(function (Builder $s) use ($dateStr): void {
-                    $s->whereNull('start_date')->orWhereDate('start_date', '<=', $dateStr);
-                })->where(function (Builder $e) use ($dateStr): void {
-                    $e->whereNull('end_date')->orWhereDate('end_date', '>=', $dateStr);
-                });
+                self::applyActiveDateRange($dated, $dateStr);
             });
+        });
+    }
+
+    /**
+     * Sumber tunggal aturan masa jabatan: start_date <= tanggal <= end_date (NULL = tak terbatas).
+     */
+    public static function applyActiveDateRange($query, string $dateStr, string $columnPrefix = ''): void
+    {
+        $query->where(function ($s) use ($dateStr, $columnPrefix): void {
+            $s->whereNull($columnPrefix . 'start_date')
+                ->orWhereDate($columnPrefix . 'start_date', '<=', $dateStr);
+        })->where(function ($e) use ($dateStr, $columnPrefix): void {
+            $e->whereNull($columnPrefix . 'end_date')
+                ->orWhereDate($columnPrefix . 'end_date', '>=', $dateStr);
         });
     }
 

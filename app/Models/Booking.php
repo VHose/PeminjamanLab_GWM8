@@ -20,28 +20,11 @@ class Booking extends Model
     protected $fillable = [
         'user_id',
         'pic_name',
-        'requester_name',
         'pic_phone',
         'purpose',
         'status',
         'decision_note',
-        'notes',
     ];
-
-    public function setRequesterNameAttribute($value): void
-    {
-        $this->attributes['pic_name'] = $value;
-    }
-
-    public function setNotesAttribute($value): void
-    {
-        $this->attributes['decision_note'] = $value;
-    }
-
-    public function getNotesAttribute(): ?string
-    {
-        return $this->decision_note;
-    }
 
     protected function casts(): array
     {
@@ -55,9 +38,25 @@ class Booking extends Model
         return $this->belongsTo(User::class, 'user_id');
     }
 
-    public function requester(): BelongsTo
+    public function scopeSearch($query, ?string $search)
     {
-        return $this->user();
+        if ($search === null || trim($search) === '') {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($search) {
+            $q->where('id', 'like', "%{$search}%")
+                ->orWhere('pic_name', 'like', "%{$search}%")
+                ->orWhere('purpose', 'like', "%{$search}%")
+                ->orWhereHas('user', function ($uq) use ($search) {
+                    $uq->where('name', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%");
+                })
+                ->orWhereHas('details.room', function ($rq) use ($search) {
+                    $rq->where('name', 'like', "%{$search}%")
+                        ->orWhere('id', 'like', "%{$search}%");
+                });
+        });
     }
 
     public function details(): HasMany
@@ -172,8 +171,8 @@ class Booking extends Model
         $kaprodis = User::activeRoleHolders('Kepala_Prodi');
         $this->sendEmailTo($kaprodis, new NewBookingSubmittedNotification($this), 'email pengajuan baru');
 
-        if ($this->requester && $this->requester->email) {
-            $this->sendEmailTo([$this->requester], new BookingSubmittedRequesterNotification($this), 'email konfirmasi pemohon');
+        if ($this->user && $this->user->email) {
+            $this->sendEmailTo([$this->user], new BookingSubmittedRequesterNotification($this), 'email konfirmasi pemohon');
         }
     }
 
@@ -188,15 +187,15 @@ class Booking extends Model
         $kalabs = User::activeRoleHolders('Kepala_Lab');
         $this->sendEmailTo($kalabs, new RescheduleBookingSubmittedNotification($this), 'email ubah jadwal ke Kalab');
 
-        if ($this->requester && $this->requester->email) {
-            $this->sendEmailTo([$this->requester], new BookingSubmittedRequesterNotification($this, true), 'email konfirmasi ubah jadwal');
+        if ($this->user && $this->user->email) {
+            $this->sendEmailTo([$this->user], new BookingSubmittedRequesterNotification($this, true), 'email konfirmasi ubah jadwal');
         }
     }
 
     public function notifyFinalResult(): void
     {
-        if ($this->requester && $this->requester->email) {
-            $this->sendEmailTo([$this->requester], new BookingFinalResultNotification($this), 'email hasil akhir ke peminjam');
+        if ($this->user && $this->user->email) {
+            $this->sendEmailTo([$this->user], new BookingFinalResultNotification($this), 'email hasil akhir ke peminjam');
         }
     }
 

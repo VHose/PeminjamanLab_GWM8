@@ -57,7 +57,7 @@ window.validateBookingSlotDate = function (slotItem, dateVal, isInternalUser, mi
     const dateObj = new Date(dateVal + 'T00:00:00');
     if (dateObj.getDay() === 0) {
         alertBox.className = 'alert alert-danger p-2 small mt-2';
-        alertBox.innerHTML = '<i class="bi bi-x-circle-fill me-1"></i> Laboratorium tutup pada hari Minggu. Silakan pilih hari Senin - Sabtu.';
+        alertBox.textContent = 'Laboratorium tutup pada hari Minggu. Silakan pilih hari Senin - Sabtu.';
         alertBox.style.display = 'block';
         startSelect.disabled = true;
         endSelect.disabled = true;
@@ -67,9 +67,9 @@ window.validateBookingSlotDate = function (slotItem, dateVal, isInternalUser, mi
     if (dateVal < minDateStr) {
         alertBox.className = 'alert alert-danger p-2 small mt-2';
         if (isInternalUser) {
-            alertBox.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> Tanggal peminjaman tidak boleh di masa lalu.';
+            alertBox.textContent = 'Tanggal peminjaman tidak boleh di masa lalu.';
         } else {
-            alertBox.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> Waktu peminjaman minimal H-2. Paling cepat tanggal <strong>' + minDateLabel + '</strong>.';
+            alertBox.innerHTML = 'Waktu peminjaman minimal H-2. Paling cepat tanggal <strong>' + minDateLabel + '</strong>.';
         }
         alertBox.style.display = 'block';
         startSelect.disabled = true;
@@ -83,6 +83,64 @@ window.validateBookingSlotDate = function (slotItem, dateVal, isInternalUser, mi
     }
 
     return true;
+};
+
+window.fetchBookingSlotAvailability = async function (availabilityBaseUrl, slotItem, roomId, dateVal, onLoaded) {
+    const alertBox = slotItem.querySelector('.availability-alert');
+    try {
+        const response = await fetch(`${availabilityBaseUrl}?room_id=${encodeURIComponent(roomId)}&date=${encodeURIComponent(dateVal)}`);
+        const data = await response.json();
+
+        slotItem.dataset.unavailable = JSON.stringify(data.unavailable || []);
+        slotItem.dataset.pending = JSON.stringify(data.pending || []);
+
+        if (typeof onLoaded === 'function') {
+            onLoaded(data);
+        }
+    } catch (err) {
+        alertBox.className = 'alert alert-danger p-2 small mt-2';
+        alertBox.textContent = 'Gagal memeriksa ketersediaan ruangan.';
+        alertBox.style.display = 'block';
+    }
+};
+
+window.renderBookingPreviewCard = function (opts) {
+    const borderClass = opts.borderClass || '';
+    const headerClass = opts.headerClass || 'bg-primary text-white';
+    const headerExtra = opts.headerExtra || '';
+    const statusHeader = opts.statusHeader || 'Status Ketersediaan';
+    const headerRowClass = headerExtra ? 'd-flex justify-content-between align-items-center' : '';
+
+    return `
+        <div class="card mb-3 border ${borderClass}">
+            <div class="card-header ${headerClass} py-2 fw-semibold ${headerRowClass}">
+                <span>${opts.titleHtml}</span>
+                ${headerExtra}
+            </div>
+            <div class="card-body p-0">
+                <table class="table table-bordered table-sm mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Laboratorium</th>
+                            <th>Tanggal</th>
+                            <th>Waktu Mulai</th>
+                            <th>Waktu Selesai</th>
+                            <th>${statusHeader}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="fw-bold">${opts.roomCode}</td>
+                            <td>${opts.dateVal}</td>
+                            <td>${opts.startTime}</td>
+                            <td>${opts.endTime}</td>
+                            <td>${opts.statusHtml}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
 };
 
 window.bindBookingSlotRemoveHandler = function (container, titlePrefix, onUpdateDone) {

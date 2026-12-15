@@ -4,20 +4,17 @@ namespace App\Enums;
 
 enum BookingStatus: int
 {
-    case PENDING_PRODI = 0;
-    case PENDING_LAB = 1;
+    case PENDING_KAPRODI = 0;
+    case PENDING_KALAB = 1;
     case APPROVED = 2;
     case REJECTED = 3;
     case CANCELLED = 4;
 
-    public const PENDING_KAPRODI = self::PENDING_PRODI;
-    public const PENDING_KALAB = self::PENDING_LAB;
-
     public function label(): string
     {
         return match ($this) {
-            self::PENDING_PRODI => 'Menunggu Kaprodi',
-            self::PENDING_LAB => 'Menunggu Kalab',
+            self::PENDING_KAPRODI => 'Menunggu Kaprodi',
+            self::PENDING_KALAB => 'Menunggu Kalab',
             self::APPROVED => 'Diterima',
             self::REJECTED => 'Ditolak',
             self::CANCELLED => 'Dibatalkan',
