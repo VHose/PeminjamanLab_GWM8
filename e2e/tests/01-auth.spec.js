@@ -5,6 +5,7 @@ const {
   logout,
   bypassHtml5Validation,
   expectValidationRejected,
+  findEmailVerificationUrlFromLog,
 } = require('./helpers');
 
 test.describe('1. Autentikasi & Kontrol Akses (Matriks Kombinasi Exhaustive)', () => {
@@ -202,22 +203,36 @@ test.describe('1. Autentikasi & Kontrol Akses (Matriks Kombinasi Exhaustive)', (
       await expectValidationRejected(page);
     });
 
-    test('Positif: Semua field valid (termasuk karakter khusus aman) -> Berhasil daftar & diarahkan ke /email/verify', async ({ page }) => {
+    test('Positif: Semua field valid (termasuk karakter khusus aman) -> Berhasil daftar, tertahan sebelum verifikasi, & sukses verifikasi email', async ({ page }) => {
       const uniqueEmail = `visitor.e2e.${Date.now()}@example.com`;
+      const password = 'PasswordValid123!';
       await page.goto('/register');
       await page.locator('input[name="name"]').fill("D'Artagnan & Co. (E2E Visitor)");
       await page.locator('input[name="pic_or_instansi"]').fill('Himpunan Mahasiswa & Riset TI');
       await page.locator('input[name="phone"]').fill('081298765432');
       await page.locator('input[name="email"]').fill(uniqueEmail);
-      await page.locator('input[name="password"]').fill('PasswordValid123!');
-      await page.locator('input[name="password_confirmation"]').fill('PasswordValid123!');
+      await page.locator('input[name="password"]').fill(password);
+      await page.locator('input[name="password_confirmation"]').fill(password);
       await page.locator('button[type="submit"]').click();
 
       await expect(page).toHaveURL(/\/email\/verify$/);
-      // Visitor yang belum verifikasi email tidak boleh bisa mengakses /bookings/create
+
+      // Pendaftar sementara (TemporaryUser) belum terautentikasi sehingga akses halaman privat diarahkan ke /login
       await page.goto('/bookings/create');
+      await expect(page).toHaveURL(/\/login$/);
+
+      // Mencoba login sebelum verifikasi email diarahkan kembali ke /email/verify dengan peringatan
+      await page.locator('#emailInput').fill(uniqueEmail);
+      await page.locator('#passwordInput').fill(password);
+      await page.locator('#loginForm button[type="submit"]').click();
       await expect(page).toHaveURL(/\/email\/verify$/);
-      await logout(page);
+      await expect(page.locator('#appToastStack .toast-warning')).toContainText(/belum diverifikasi/i);
+
+      // Klik tautan verifikasi bertanda tangan dari log email -> memindahkan TemporaryUser ke tabel user (status pending)
+      const verifyUrl = findEmailVerificationUrlFromLog(uniqueEmail);
+      await page.goto(verifyUrl);
+      await expect(page).toHaveURL(/\/login$/);
+      await expect(page.locator('#appToastStack .toast-success')).toContainText(/berhasil diverifikasi/i);
     });
   });
 

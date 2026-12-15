@@ -27,7 +27,7 @@
                         <button type="button" class="btn btn-sm btn-outline-warning text-dark" onclick="quickFill('staflab@example.com', 'password123')">
                             Staf Lab
                         </button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="quickFill('dosen@example.com', 'password123')">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="quickFill('dosen@example.com', 'DOSENDOSEN')">
                             Dosen
                         </button>
                         <button type="button" class="btn btn-sm btn-outline-dark" onclick="quickFill('visitor@example.com', 'password123')">

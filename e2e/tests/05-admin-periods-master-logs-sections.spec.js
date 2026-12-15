@@ -147,19 +147,19 @@ test.describe('5. Periode Akademik, Hari Libur, Master Data, Log Audit, & Route 
     await expect(page).toHaveURL(/\/admin\/master\/rooms$/);
     await expect(page.locator('#appToastStack .toast-success')).toContainText(/berhasil ditambahkan/i);
 
-    const roomSearch = page.locator('#masterTable_filter input[type="search"]');
+    const roomSearch = page.locator('#masterRoomsTable_filter input[type="search"]');
     await roomSearch.fill('RUANG_TIDAK_ADA_999');
-    await expect(page.locator('#masterTable tbody')).toContainText(/Tidak ada data yang cocok/i);
+    await expect(page.locator('#masterRoomsTable tbody')).toContainText(/Tidak ada data yang cocok/i);
     await roomSearch.fill(roomCode);
-    await expect(page.locator('#masterTable tbody')).toContainText(`Lab Uji ${tag}`);
+    await expect(page.locator('#masterRoomsTable tbody')).toContainText(`Lab Uji ${tag}`);
 
-    await page.locator('#masterTable tbody tr', { hasText: roomCode }).locator('a[title="Ubah"]').click();
+    await page.locator('#masterRoomsTable tbody tr', { hasText: roomCode }).getByRole('link', { name: /Ubah/i }).click();
     await page.locator('input[name="name"]').fill(`Lab Uji Edit ${tag}`);
     await submitMain();
     await expect(page).toHaveURL(/\/admin\/master\/rooms$/);
 
-    await page.locator('#masterTable_filter input[type="search"]').fill(roomCode);
-    await page.locator('#masterTable tbody tr', { hasText: roomCode }).locator('form[action$="/toggle"] button[type="submit"]').click();
+    await page.locator('#masterRoomsTable_filter input[type="search"]').fill(roomCode);
+    await page.locator('#masterRoomsTable tbody tr', { hasText: roomCode }).locator('form[action$="/toggle"] button[type="submit"]').click();
     await confirmAppDialog(page);
     await expect(page.locator('#appToastStack .toast-success')).toContainText(/Status aktif/i);
 
@@ -177,19 +177,19 @@ test.describe('5. Periode Akademik, Hari Libur, Master Data, Log Audit, & Route 
     await submitMain();
     await expect(page).toHaveURL(/\/admin\/master\/courses$/);
 
-    // Kombinasi Filter Prodi (72) + Status Aktif (1) + Search + Reset
+    // Kombinasi Filter Prodi (72) + Status Aktif + Search + Reset
     await page.locator('#courseProdiFilter').selectOption('72');
-    await page.locator('#courseStatusFilter').selectOption('1');
-    await expect(page.locator('#btnResetCourseFilter')).toBeVisible();
-    await page.locator('#masterTable_filter input[type="search"]').fill(courseCode);
-    await expect(page.locator('#masterTable tbody')).toContainText(courseCode);
+    await page.locator('#courseStatusFilter').selectOption('Aktif');
+    await page.locator('#masterCoursesTable_filter input[type="search"]').fill(courseCode);
+    await expect(page.locator('#masterCoursesTable tbody')).toContainText(courseCode);
 
-    await page.locator('#masterTable_filter input[type="search"]').fill('');
+    await page.locator('#masterCoursesTable_filter input[type="search"]').fill('');
     await page.locator('#btnResetCourseFilter').click();
-    await expect(page.locator('#btnResetCourseFilter')).toBeHidden();
+    await expect(page.locator('#courseProdiFilter')).toHaveValue('');
+    await expect(page.locator('#courseStatusFilter')).toHaveValue('');
 
-    await page.locator('#masterTable_filter input[type="search"]').fill(courseCode);
-    await page.locator('#masterTable tbody tr', { hasText: courseCode }).locator('form[action$="/toggle"] button[type="submit"]').click();
+    await page.locator('#masterCoursesTable_filter input[type="search"]').fill(courseCode);
+    await page.locator('#masterCoursesTable tbody tr', { hasText: courseCode }).locator('form[action$="/toggle"] button[type="submit"]').click();
     await confirmAppDialog(page);
     await expect(page.locator('#appToastStack .toast-success')).toContainText(/Status aktif/i);
 
@@ -208,8 +208,8 @@ test.describe('5. Periode Akademik, Hari Libur, Master Data, Log Audit, & Route 
     await submitMain();
     await expect(page).toHaveURL(/\/admin\/master\/study-programs$/);
 
-    await page.locator('#masterTable_filter input[type="search"]').fill(spCode);
-    await page.locator('#masterTable tbody tr', { hasText: spCode }).locator('form[action$="/toggle"] button[type="submit"]').click();
+    await page.locator('#masterStudyProgramsTable_filter input[type="search"]').fill(spCode);
+    await page.locator('#masterStudyProgramsTable tbody tr', { hasText: spCode }).locator('form[action$="/toggle"] button[type="submit"]').click();
     await confirmAppDialog(page);
     await expect(page.locator('#appToastStack .toast-success')).toContainText(/Status aktif/i);
   });

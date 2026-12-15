@@ -191,10 +191,10 @@ class ScheduleImport implements ToCollection
                         'class_code' => $shortClassCode,
                         'type' => $type,
                         'day_of_week' => $dayOfWeek,
-                        'start_time' => $startTime,
-                        'room_id' => $roomId,
                     ],
                     [
+                        'room_id' => $roomId,
+                        'start_time' => $startTime,
                         'user_id' => $userId,
                         'end_time' => $endTime,
                         'sks' => $sks,

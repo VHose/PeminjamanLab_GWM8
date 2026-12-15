@@ -1,8 +1,10 @@
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { expect } = require('@playwright/test');
 
 const FIXTURES_DIR = path.resolve(__dirname, '..', 'fixtures');
+const LARAVEL_LOG_PATH = path.resolve(__dirname, '..', '..', 'storage', 'logs', 'laravel.log');
 
 /**
  * Konfigurasi akun pengujian (dapat di-override melalui environment variable atau test-accounts.json).
@@ -219,6 +221,43 @@ async function expectValidationRejected(page, expectedTextRegex = null) {
   }
 }
 
+/**
+ * Mengambil tautan verifikasi email bertanda tangan terbaru untuk alamat email tertentu
+ * dari storage/logs/laravel.log (digunakan saat MAIL_MAILER=log pada suite E2E).
+ */
+function findEmailVerificationUrlFromLog(email) {
+  if (!fs.existsSync(LARAVEL_LOG_PATH)) {
+    throw new Error(`Log Laravel tidak ditemukan di ${LARAVEL_LOG_PATH}`);
+  }
+
+  const emailHash = crypto
+    .createHash('sha1')
+    .update(String(email).trim().toLowerCase())
+    .digest('hex');
+
+  const stat = fs.statSync(LARAVEL_LOG_PATH);
+  const readBytes = Math.min(stat.size, 512 * 1024);
+  const buf = Buffer.alloc(readBytes);
+  const fd = fs.openSync(LARAVEL_LOG_PATH, 'r');
+  try {
+    fs.readSync(fd, buf, 0, readBytes, stat.size - readBytes);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const content = buf.toString('utf8');
+  const pattern = new RegExp(
+    `https?:\\/\\/[^\\s"'<>\\])]+\\/email\\/verify\\/[^\\/\\s]+\\/${emailHash}\\?expires=\\d+&(?:amp;)?signature=[0-9a-f]+`,
+    'gi'
+  );
+  const matches = content.match(pattern);
+  if (!matches || matches.length === 0) {
+    throw new Error(`Tautan verifikasi email untuk ${email} (hash ${emailHash}) tidak ditemukan di laravel.log`);
+  }
+
+  return matches[matches.length - 1].replace(/&amp;/g, '&');
+}
+
 module.exports = {
   ACCOUNTS,
   FIXTURES_DIR,
@@ -233,4 +272,5 @@ module.exports = {
   futureNonSundayDate,
   futureSundayDate,
   expectValidationRejected,
+  findEmailVerificationUrlFromLog,
 };

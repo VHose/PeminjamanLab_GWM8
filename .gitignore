@@ -79,3 +79,6 @@ $RECYCLE.BIN/
 
 # Temporary editor/draw.io drafts
 *.dtmp
+/database/e2e-testing.sqlite*
+/storage/framework/testing/e2e-uploads/
+/e2e/.auth/

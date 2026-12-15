@@ -160,7 +160,7 @@ class ScheduleSession extends Model
     public static function activeForRoomOnDate(string $roomId, string $dateStr)
     {
         return static::with('schedule')
-            ->where('session_date', $dateStr)
+            ->whereDate('session_date', $dateStr)
             ->where('is_active', true)
             ->forEffectiveRoom($roomId)
             ->get();
@@ -221,7 +221,7 @@ class ScheduleSession extends Model
         $combinedScheduleIds = $this->combinedScheduleIds();
 
         $otherSessions = static::with(['schedule.course'])
-            ->where('session_date', $dateStr)
+            ->whereDate('session_date', $dateStr)
             ->where('is_active', true)
             ->where(function ($q) use ($combinedScheduleIds) {
                 $q->whereNotIn('schedule_id', $combinedScheduleIds)

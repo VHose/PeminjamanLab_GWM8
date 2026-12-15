@@ -5,8 +5,10 @@
   "description": "Isolated Playwright E2E test suite for Lab Booking GWM Lantai 8",
   "scripts": {
     "test": "playwright test",
+    "test:core": "playwright test tests/06-core-workflows-and-rbac.spec.js",
     "test:headed": "playwright test --headed",
     "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug",
     "demo:uat": "playwright test --config=playwright.demo.config.js",
     "report": "playwright show-report"
   },

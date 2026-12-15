@@ -389,8 +389,16 @@ function ensureLocatorPatched(sampleLocator) {
   };
 }
 
+const CAPTURE_STEPS_ENABLED = process.env.E2E_CAPTURE_STEPS === '1';
+
 const test = base.test.extend({
   page: async ({ page }, use, testInfo) => {
+    if (!CAPTURE_STEPS_ENABLED) {
+      page.captureStep = async () => null;
+      await use(page);
+      return;
+    }
+
     ensureLocatorPatched(page.locator('body'));
 
     const titlePath = testInfo.titlePath || [testInfo.title];
